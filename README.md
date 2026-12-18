@@ -7,7 +7,8 @@ Plugin Jeedom pour les interphones vidéo **Ezviz HP7 / CP7** (platine extérieu
 * **appels entrants** (quelqu'un sonne) en temps réel par les notifications push Ezviz, avec la **photo du visiteur** ;
 * **notification** à l'appel (Jeedom Connect, Telegram…) avec la photo jointe ;
 * **vidéo en direct** de la platine (flux cloud Ezviz) en MPEG-TS (Jeedom Connect, VLC, go2rtc) et en MJPEG (navigateur) ;
-* **historique** : détection de personne, ouvertures par badge / moniteur / application, état « en ligne ».
+* **historique** : détection de personne, ouvertures par badge / moniteur / application, état « en ligne » ;
+* **ouverture automatique à l'approche** : le portail s'ouvre quand vous rentrez (50 m par défaut) et se referme derrière vous quand vous partez, à partir de la position du téléphone (Jeedom Connect…), avec garde-fous et pause.
 
 Le plugin passe par le cloud Ezviz, comme l'application officielle, grâce à la librairie communautaire [pyezvizapi](https://pypi.org/project/pyezvizapi/). L'API Ezviz n'est pas documentée publiquement : Ezviz peut la modifier sans préavis.
 
