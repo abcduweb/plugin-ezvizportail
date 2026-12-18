@@ -75,6 +75,18 @@ try {
 			ajax::success($rows);
 			break;
 
+		case 'approachStatus':
+			$eqLogic = eqLogic::byId((int) init('id'));
+			if (!is_object($eqLogic) || $eqLogic->getEqType_name() !== 'ezvizportail') {
+				throw new Exception(__('Équipement introuvable', __FILE__));
+			}
+			ajax::success($eqLogic->approachStatus());
+			break;
+
+		case 'approachPosition':
+			ajax::success(ezvizportail::currentPosition(init('cmd')));
+			break;
+
 		case 'daemonHealth':
 			$health = ezvizportail::daemonCall(array('action' => 'health'), 10);
 			ajax::success($health ?? array('status' => 'stopped'));
