@@ -76,6 +76,28 @@ $('#bt_ezvizNotifCmd').off('click').on('click', function () {
   ezvizAppendCmd('notif_cmd', {type: 'action', subType: 'message'})
 })
 
+/* Sélecteurs génériques (capteur, présence, notifications) */
+$('.ezvizCmdPicker').off('click').on('click', function () {
+  const key = $(this).data('key')
+  const filter = key === 'capteur_cmd' ? {type: 'info', subType: 'binary'} : (key === 'presence_cmds' ? {type: 'info'} : {type: 'action', subType: 'message'})
+  if (key === 'capteur_cmd') {
+    jeedom.cmd.getSelectModal({cmd: filter}, function (result) {
+      $('.eqLogicAttr[data-l1key=configuration][data-l2key=capteur_cmd]').value(result.human)
+    })
+    return
+  }
+  ezvizAppendCmd(key, filter)
+})
+
+/* Condition : insère une commande à la position du curseur */
+$('#bt_ezvizCondCmd').off('click').on('click', function () {
+  jeedom.cmd.getSelectModal({cmd: {type: 'info'}}, function (result) {
+    const input = $('.eqLogicAttr[data-l1key=configuration][data-l2key=auto_condition]')
+    const current = input.value() || ''
+    input.value((current ? current + ' ' : '') + result.human)
+  })
+})
+
 /* Approche automatique */
 $('#bt_ezvizAutoCmd').off('click').on('click', function () {
   ezvizAppendCmd('auto_cmds', {type: 'info'})
@@ -166,10 +188,43 @@ $('#bt_ezvizLive').off('click').on('click', function () {
   if ($(this).data('live') == 1) {
     ezvizShowSnapshot('last')
   ezvizShowApproach(_eqLogic.id)
+  ezvizShowHistory(_eqLogic.id)
     return
   }
   $(this).data('live', 1).html('<i class="fas fa-stop"></i> {{Arrêter la vidéo}}')
   $('#ezvizPreview').attr('src', 'plugins/ezvizportail/core/php/media.php?eq=' + id + '&type=mjpeg&t=' + Date.now()).show()
+})
+
+function ezvizShowHistory(id) {
+  $('#bt_ezvizHistory').attr('href', 'plugins/ezvizportail/core/php/history.php?eq=' + id)
+  ezvizAjax({action: 'history', id: id, limit: 15}, function (data) {
+    const body = $('#ezvizJournal tbody').empty()
+    if (!data.journal.length) {
+      body.append($('<tr>').append($('<td colspan="3">').append($('<i>').text('{{Aucun événement pour l\'instant.}}'))))
+    }
+    data.journal.forEach(function (entry) {
+      const tr = $('<tr>')
+      tr.append($('<td>').text(entry.date))
+      tr.append($('<td>').text(entry.label))
+      tr.append($('<td>').text(entry.source || ''))
+      body.append(tr)
+    })
+    const clips = $('#ezvizClips').empty()
+    data.clips.slice(0, 3).forEach(function (clip) {
+      clips.append($('<div style="margin-bottom:6px;">')
+        .append($('<video controls preload="none" style="max-width:100%;border-radius:4px;">').attr('src', clip.url))
+        .append($('<div class="small">').text(clip.date)))
+    })
+  })
+}
+
+$('#bt_ezvizClip').off('click').on('click', function () {
+  const id = ezvizEqId()
+  if (!id) { return }
+  ezvizAjax({action: 'recordClip', id: id}, function () {
+    $('#div_alert').showAlert({message: '{{Enregistrement lancé : le clip apparaîtra dans l\'historique dans quelques secondes.}}', level: 'success'})
+    setTimeout(function () { ezvizShowHistory(id) }, 25000)
+  })
 })
 
 function printEqLogic(_eqLogic) {
@@ -177,6 +232,7 @@ function printEqLogic(_eqLogic) {
   if (!_eqLogic || !_eqLogic.id) { return }
   ezvizShowSnapshot('last')
   ezvizShowApproach(_eqLogic.id)
+  ezvizShowHistory(_eqLogic.id)
   ezvizAjax({action: 'mediaUrls', id: _eqLogic.id}, function (urls) {
     var body = $('#ezvizUrls tbody')
     urls.forEach(function (row) {
