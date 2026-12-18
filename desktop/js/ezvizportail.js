@@ -61,7 +61,13 @@ $('#bt_ezvizDetect').off('click').on('click', function () {
 /* Commande de notification */
 $('#bt_ezvizNotifCmd').off('click').on('click', function () {
   jeedom.cmd.getSelectModal({cmd: {type: 'action', subType: 'message'}}, function (result) {
-    $('.eqLogicAttr[data-l1key=configuration][data-l2key=notif_cmd]').value(result.human)
+    const input = $('.eqLogicAttr[data-l1key=configuration][data-l2key=notif_cmd]')
+    const current = (input.value() || '').trim()
+    if (current === '' || current.indexOf(result.human) !== -1) {
+      input.value(current === '' ? result.human : current)
+    } else {
+      input.value(current + ' && ' + result.human)
+    }
   })
 })
 
