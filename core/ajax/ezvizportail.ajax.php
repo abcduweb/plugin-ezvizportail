@@ -71,6 +71,7 @@ try {
 				$rows[] = array('label' => __('Flux vidéo', __FILE__) . ' (' . $where . ')', 'url' => $base . $eqLogic->mediaUrl('live', true));
 				$rows[] = array('label' => __('Photo / snapshot', __FILE__) . ' (' . $where . ')', 'url' => $base . $eqLogic->mediaUrl('snapshot', true));
 				$rows[] = array('label' => __('Flux MJPEG', __FILE__) . ' (' . $where . ')', 'url' => $base . $eqLogic->mediaUrl('mjpeg', true));
+				$rows[] = array('label' => __('Page Historique', __FILE__) . ' (' . $where . ')', 'url' => $base . $eqLogic->historyUrl(true));
 			}
 			ajax::success($rows);
 			break;
@@ -81,6 +82,23 @@ try {
 				throw new Exception(__('Équipement introuvable', __FILE__));
 			}
 			ajax::success($eqLogic->approachStatus());
+			break;
+
+		case 'history':
+			$eqLogic = eqLogic::byId((int) init('id'));
+			if (!is_object($eqLogic) || $eqLogic->getEqType_name() !== 'ezvizportail') {
+				throw new Exception(__('Équipement introuvable', __FILE__));
+			}
+			ajax::success($eqLogic->history((int) init('limit', 50)));
+			break;
+
+		case 'recordClip':
+			$eqLogic = eqLogic::byId((int) init('id'));
+			if (!is_object($eqLogic) || $eqLogic->getEqType_name() !== 'ezvizportail') {
+				throw new Exception(__('Équipement introuvable', __FILE__));
+			}
+			$eqLogic->recordClip();
+			ajax::success();
 			break;
 
 		case 'approachPosition':
