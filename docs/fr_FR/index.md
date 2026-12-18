@@ -49,6 +49,9 @@ Le plugin passe par le cloud Ezviz, exactement comme l'application Ezviz. Aucun 
 | État | info binaire | 1 pendant la durée configurée après une ouverture, puis 0 |
 | Dernière action | info texte | Date de la dernière ouverture / fermeture |
 | Statut | info texte | `OK` ou le dernier message d'erreur |
+| Approche auto | info binaire | 1 si l'ouverture automatique à l'approche est active |
+| Approche auto ON / OFF | action | Active ou met en pause l'ouverture automatique |
+| Distance au portail | info numérique | Dernière distance calculée (m), masquée par défaut |
 
 ### À propos de « Fermer »
 
@@ -64,9 +67,29 @@ Si votre portail ne se referme pas seul et que le moteur n'est pas en pas à pas
 
 Avec le plugin officiel **Google Smarthome** : cochez *Transmettre* sur l'équipement, type **Portail**, puis synchronisez. « Ok Google, ouvre le portail » appelle *Ouvrir*, « Ok Google, ferme le portail » appelle *Fermer* (mode *Impulsion* recommandé pour un moteur pas à pas).
 
+## Ouverture automatique à l'approche (version 1.2)
+
+Le plugin peut ouvrir le portail quand vous rentrez et le refermer derrière vous quand vous partez, à partir de la position envoyée par votre téléphone (commande *Position* de Jeedom Connect, ou toute commande info « latitude,longitude »). Section *Ouverture automatique à l'approche* de l'équipement :
+
+* **Commande(s) de position** : une par personne, séparées par `&&`.
+* **Position du portail** : latitude et longitude. Le bouton ⌖ reprend la position actuelle du premier téléphone : utilisez-le debout devant le portail, le téléphone ayant envoyé sa position.
+* **Distance d'ouverture** (50 m par défaut, de 15 à 500 m).
+* **Armement** (150 m par défaut) : le retour n'ouvre le portail que si la personne s'est d'abord éloignée au-delà de cette distance. Les sauts du GPS quand on est à la maison n'ouvrent donc rien.
+* **Fermeture au départ** : quand la personne quitte la zone (distance d'ouverture + 15 m, confirmée par deux relevés ou un relevé franchement plus loin), le portail est refermé s'il est ouvert depuis moins de 10 min (réglable) et s'il n'a pas été ouvert par l'arrivée automatique. Nécessite le mode *Impulsion* ou *Verrouillage* de la commande *Fermer*.
+* **Seulement en véhicule ou à vélo** : ignore les arrivées et départs à pied quand le téléphone indique l'activité.
+* **Notification** : commande(s) message prévenues à chaque ouverture ou fermeture automatique.
+
+Les commandes *Approche auto ON / OFF* mettent l'automatisme en pause (vacances, invités…). Le suivi (distance, zone, armement) est affiché dans la page de l'équipement et détaillé dans le log du plugin.
+
+Conseils :
+
+* Dans Jeedom Connect, ajoutez une zone de géorepérage centrée sur le portail : le téléphone envoie alors sa position en passant à proximité, même quand il bouge peu.
+* La position est **estimée** en mode pas à pas (le HP7 ne remonte pas l'état réel). Une manœuvre à la télécommande fausse cette position : un capteur d'ouverture sur le portail, lu dans un scénario qui met à jour *État*, rend l'automatisme fiable.
+* Le GPS d'un téléphone a une précision de 5 à 20 m dehors. En dessous de 30 m, l'ouverture peut se faire tardivement.
+
 ## Utilisation dans un scénario
 
-* Ouvrir à l'arrivée : bloc **Action** → commande `[Maison][Portail][Ouvrir]`, déclenché par une zone de géolocalisation.
+* Ouvrir sur un autre déclencheur : bloc **Action** → commande `[Maison][Portail][Ouvrir]`.
 * Éviter les ouvertures répétées : tester `#[Maison][Portail][État]#` == 0 avant d'ouvrir.
 
 > Sécurité : n'ouvrez automatiquement le portail qu'avec une géolocalisation fiable et pensez à un garde-fou (heure, présence confirmée, notification).

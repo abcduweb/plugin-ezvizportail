@@ -1,5 +1,10 @@
 # Changelog Ezviz Portail
 
+## 1.2.0
+* Ouverture automatique à l'approche : le portail s'ouvre quand une personne revient à moins de 50 m (réglable) et se referme derrière elle quand elle repart, à partir de la position de son téléphone (Jeedom Connect…).
+* Garde-fous : armement à 150 m, confirmation du départ, fermeture seulement si le portail vient d'être ouvert, option « seulement en véhicule », pause par commandes *Approche auto ON / OFF*, notification à chaque action.
+* Nouvelle info *Distance au portail* et suivi des distances dans la page de l'équipement.
+
 ## 1.1.1
 * Notification d'appel vers plusieurs commandes à la fois (séparées par `&&`), par exemple les téléphones de toute la famille dans Jeedom Connect.
 * Le bouton de sélection ajoute la commande choisie à la liste au lieu de la remplacer.
