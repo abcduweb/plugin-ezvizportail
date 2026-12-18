@@ -274,6 +274,8 @@ class Events:
         self.last_poll = 0.0
         self.last_poll_error = ""
         self._mqtt = None
+        # Rappel posé par le démon : enregistrement d'un clip à chaque sonnerie.
+        self.on_ring = None
 
     # -- Correspondance n° de série → équipement -------------------------
     def equipment_for(self, serial: str | None) -> dict[str, Any] | None:
@@ -301,6 +303,9 @@ class Events:
         epoch = event_epoch(item)
         serial = str(eq.get("serial") or "")
         duplicate = self._duplicate(serial, kind, epoch) if kind in ("ring", "motion", "unlock") else False
+        if kind == "ring" and not duplicate and self.on_ring is not None and abs(time.time() - epoch) < 180:
+            # Le clip démarre avant le téléchargement de la photo : chaque seconde compte.
+            threading.Thread(target=self.on_ring, args=(eq, epoch), name=f"clip-{eq['id']}", daemon=True).start()
         image_name = None
         data = self.session.download(image_url or "", serial) if image_url else None
         if data is None and kind == "ring" and not duplicate:
@@ -750,6 +755,10 @@ class Daemon:
         self.hubs: dict[str, LiveHub] = {}
         self.ffmpeg = cfg.get("ffmpeg") or "ffmpeg"
         self.server: socketserver.ThreadingMixIn | None = None
+        self.clips_dir = cfg.get("clips_dir") or os.path.join(args.datadir, "clips")
+        self._recording: set[str] = set()
+        self._clip_lock = threading.Lock()
+        self.events.on_ring = self.record_clip
 
     def equipment(self, eq_id: Any) -> dict[str, Any] | None:
         for eq in self.events.equipments:
@@ -763,6 +772,76 @@ class Daemon:
         if hub is None:
             hub = self.hubs[key] = LiveHub(self.session, eq, self.ffmpeg)
         return hub
+
+    # -- Clips vidéo ------------------------------------------------------
+    def record_clip(self, eq: dict[str, Any], epoch: float) -> str | None:
+        """Enregistre `clip_seconds` secondes du flux de la platine dans un MP4."""
+        seconds = int(eq.get("clip_seconds") or 0)
+        if seconds <= 0:
+            return None
+        key = str(eq["id"])
+        with self._clip_lock:
+            if key in self._recording:
+                return None
+            self._recording.add(key)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(epoch))
+        base = f"{eq['id']}_{stamp}"
+        tmp_ts = os.path.join(self.args.datadir, base + ".ts")
+        out = os.path.join(self.clips_dir, base + ".mp4")
+        hub = self.hub(eq)
+        written = 0
+        started: float | None = None
+        try:
+            os.makedirs(self.clips_dir, exist_ok=True)
+            LOG.info("Clip : enregistrement de %s s pour l'équipement %s", seconds, eq["id"])
+            q = hub.subscribe("ts")
+            first_deadline = time.monotonic() + 30
+            try:
+                with open(tmp_ts, "wb") as handle:
+                    while True:
+                        try:
+                            chunk = q.get(timeout=1)
+                        except queue.Empty:
+                            chunk = b""
+                        now = time.monotonic()
+                        if chunk is None:
+                            break
+                        if chunk:
+                            if started is None:
+                                started = now
+                            handle.write(chunk)
+                            written += len(chunk)
+                        if started is None and now > first_deadline:
+                            break
+                        if started is not None and now - started >= seconds:
+                            break
+            finally:
+                hub.unsubscribe(q)
+            if written < 20000 or started is None:
+                raise RuntimeError(hub.error or "le flux vidéo n'a rien envoyé")
+            result = subprocess.run(
+                [self.ffmpeg, "-loglevel", "error", "-y", "-f", "mpegts", "-i", tmp_ts,
+                 "-c", "copy", "-movflags", "+faststart", out],
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=120, check=False,
+            )
+            if result.returncode != 0 or not os.path.exists(out) or os.path.getsize(out) < 1000:
+                raise RuntimeError("conversion MP4 impossible : " + result.stderr.decode("utf-8", "replace")[-200:])
+            duration = int(round(time.monotonic() - started))
+            LOG.info("Clip : %s (%s Ko)", os.path.basename(out), os.path.getsize(out) // 1024)
+            self.jeedom.notify({"action": "clip", "eqLogic_id": eq["id"], "file": os.path.basename(out),
+                                "time": int(epoch), "duration": min(duration, seconds)})
+            return out
+        except Exception as err:  # noqa: BLE001
+            LOG.warning("Clip non enregistré : %s", err)
+            self.jeedom.notify({"action": "clip_error", "eqLogic_id": eq["id"], "message": str(err)[:200]})
+            return None
+        finally:
+            try:
+                os.remove(tmp_ts)
+            except OSError:
+                pass
+            with self._clip_lock:
+                self._recording.discard(key)
 
     # -- Commandes --------------------------------------------------------
     def command(self, body: dict[str, Any]) -> dict[str, Any]:
@@ -799,6 +878,13 @@ class Daemon:
                 return {"status": "ok", "devices": self.session.call(bridge.list_devices, self.session.client)}
             if action == "poll":
                 self.events.poll_once()
+                return {"status": "ok"}
+            if action == "clip":
+                eq = self.equipment(body.get("eqLogic_id"))
+                if eq is None:
+                    return bridge.error_result("Équipement inconnu du démon : relancez le démon.")
+                eq = dict(eq, clip_seconds=int(body.get("seconds") or eq.get("clip_seconds") or 15))
+                threading.Thread(target=self.record_clip, args=(eq, time.time()), daemon=True).start()
                 return {"status": "ok"}
             return bridge.error_result(f"Action inconnue : {action}")
         except Exception as err:  # noqa: BLE001
