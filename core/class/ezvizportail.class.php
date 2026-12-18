@@ -636,10 +636,28 @@ class ezvizportail extends eqLogic {
 		$call = (int) $this->getConfiguration('duree_appel', 60);
 		$this->setConfiguration('duree_appel', max(5, min(600, $call ?: 60)));
 		$this->setConfiguration('serial', strtoupper(trim((string) $this->getConfiguration('serial', ''))));
+		$radius = (int) $this->getConfiguration('auto_rayon', 50);
+		$radius = max(15, min(500, $radius ?: 50));
+		$this->setConfiguration('auto_rayon', $radius);
+		$arm = (int) $this->getConfiguration('auto_armement', 150);
+		$this->setConfiguration('auto_armement', max($radius + 50, min(5000, $arm ?: 150)));
+		$window = (int) $this->getConfiguration('auto_fenetre', 10);
+		$this->setConfiguration('auto_fenetre', max(1, min(120, $window ?: 10)));
+		foreach (array('auto_lat', 'auto_lng') as $key) {
+			$value = str_replace(',', '.', trim((string) $this->getConfiguration($key, '')));
+			$this->setConfiguration($key, is_numeric($value) ? $value : '');
+		}
 		$this->_daemonKey = $this->getConfiguration('serial', '') . '|' . $this->getIsEnable();
 	}
 
 	private $_daemonKey = null;
+
+	public function preRemove() {
+		$listener = listener::byClassAndFunction(__CLASS__, 'onPosition', array('eqLogic_id' => intval($this->getId())));
+		if (is_object($listener)) {
+			$listener->remove();
+		}
+	}
 
 	public function postSave() {
 		$this->ensureCmd('ouvrir', 'Ouvrir', 'action', 'other', array('generic_type' => 'GB_OPEN', 'order' => 1));
@@ -655,6 +673,14 @@ class ezvizportail extends eqLogic {
 		$this->ensureCmd('photo', 'Photo', 'info', 'string', array('order' => 11, 'visible' => 0));
 		$this->ensureCmd('en_ligne', 'En ligne', 'info', 'binary', array('order' => 12));
 		$this->ensureCmd('photo_capture', 'Prendre une photo', 'action', 'other', array('order' => 13));
+		$created = $this->ensureCmd('auto_actif', 'Approche auto', 'info', 'binary', array('order' => 14));
+		$this->ensureCmd('auto_on', 'Approche auto ON', 'action', 'other', array('order' => 15, 'value' => 'auto_actif'));
+		$this->ensureCmd('auto_off', 'Approche auto OFF', 'action', 'other', array('order' => 16, 'value' => 'auto_actif'));
+		$this->ensureCmd('auto_distance', 'Distance au portail', 'info', 'numeric', array('order' => 17, 'unite' => 'm', 'visible' => 0));
+		if ($created) {
+			$this->checkAndUpdateCmd('auto_actif', 1);
+		}
+		$this->syncApproachListener();
 
 		// Le démon garde la liste des équipements : on le relance si elle change.
 		$previous = cache::byKey('ezvizportail::daemonkey::' . $this->getId())->getValue('');
@@ -668,7 +694,8 @@ class ezvizportail extends eqLogic {
 
 	private function ensureCmd($logicalId, $name, $type, $subType, array $options = array()) {
 		$cmd = $this->getCmd(null, $logicalId);
-		if (!is_object($cmd)) {
+		$created = !is_object($cmd);
+		if ($created) {
 			$cmd = new ezvizportailCmd();
 			$cmd->setLogicalId($logicalId);
 			$cmd->setEqLogic_id($this->getId());
@@ -684,10 +711,21 @@ class ezvizportail extends eqLogic {
 			if (!empty($options['generic_type'])) {
 				$cmd->setGeneric_type($options['generic_type']);
 			}
+			if (!empty($options['unite'])) {
+				$cmd->setUnite($options['unite']);
+			}
 		}
 		$cmd->setType($type);
 		$cmd->setSubType($subType);
 		$cmd->save();
+		if (!empty($options['value'])) {
+			$info = $this->getCmd(null, $options['value']);
+			if (is_object($info) && (string) $cmd->getValue() !== (string) $info->getId()) {
+				$cmd->setValue($info->getId());
+				$cmd->save();
+			}
+		}
+		return $created;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -833,11 +871,11 @@ class ezvizportail extends eqLogic {
 	}
 
 	/**
-	 * Résout la liste des commandes de notification.
-	 * Plusieurs commandes peuvent être séparées par « && », « , » ou « ; ».
+	 * Résout une liste de commandes saisie dans la configuration.
+	 * Plusieurs commandes peuvent être séparées par « && » ou « ; ».
 	 */
-	private function notificationCommands() {
-		$raw = trim((string) $this->getConfiguration('notif_cmd', ''));
+	public function resolveCmds($key, $type) {
+		$raw = trim((string) $this->getConfiguration($key, ''));
 		if ($raw === '') {
 			return array();
 		}
@@ -857,13 +895,17 @@ class ezvizportail extends eqLogic {
 			} catch (Exception $e) {
 				$cmd = null;
 			}
-			if (!is_object($cmd) || $cmd->getType() !== 'action') {
-				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : commande de notification introuvable (' . $ref . ')');
+			if (!is_object($cmd) || $cmd->getType() !== $type) {
+				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : commande introuvable ou de mauvais type (' . $ref . ')');
 				continue;
 			}
 			$cmds[$cmd->getId()] = $cmd;
 		}
 		return array_values($cmds);
+	}
+
+	private function notificationCommands() {
+		return $this->resolveCmds('notif_cmd', 'action');
 	}
 
 	private function sendNotification($kind, $label, $when) {
@@ -899,6 +941,269 @@ class ezvizportail extends eqLogic {
 			}
 		}
 	}
+
+	/* ------------------------------------------------------------------ */
+	/* Ouverture automatique à l'approche                                  */
+	/* ------------------------------------------------------------------ */
+
+	/** Crée, met à jour ou supprime l'écouteur des commandes de position. */
+	public function syncApproachListener() {
+		$listener = listener::byClassAndFunction(__CLASS__, 'onPosition', array('eqLogic_id' => intval($this->getId())));
+		$cmds = array();
+		if ($this->getIsEnable() && (int) $this->getConfiguration('auto_enable', 0) === 1) {
+			$cmds = $this->resolveCmds('auto_cmds', 'info');
+		}
+		if (count($cmds) === 0) {
+			if (is_object($listener)) {
+				$listener->remove();
+			}
+			return;
+		}
+		if (!is_object($listener)) {
+			$listener = new listener();
+		}
+		$listener->setClass(__CLASS__);
+		$listener->setFunction('onPosition');
+		$listener->setOption(array('eqLogic_id' => intval($this->getId())));
+		$listener->emptyEvent();
+		foreach ($cmds as $cmd) {
+			$listener->addEvent($cmd->getId());
+		}
+		$listener->save();
+	}
+
+	/** Appelé par Jeedom à chaque nouvelle position. */
+	public static function onPosition($_option) {
+		$eqLogic = self::byId((int) ($_option['eqLogic_id'] ?? 0));
+		if (!is_object($eqLogic) || !$eqLogic->getIsEnable()) {
+			return;
+		}
+		$eqLogic->handlePosition((int) trim((string) ($_option['event_id'] ?? '0'), '#'), (string) ($_option['value'] ?? ''));
+	}
+
+	/**
+	 * Lit une position « lat,lng[,altitude,activité,…] » (Jeedom Connect, Life360,
+	 * Traccar…). Renvoie null si la valeur n'est pas une position.
+	 */
+	public static function parsePosition($value) {
+		$parts = array_map('trim', explode(',', str_replace(';', ',', (string) $value)));
+		if (count($parts) < 2 || !is_numeric($parts[0]) || !is_numeric($parts[1])) {
+			return null;
+		}
+		$lat = (float) $parts[0];
+		$lng = (float) $parts[1];
+		if (abs($lat) > 90 || abs($lng) > 180 || ($lat == 0 && $lng == 0)) {
+			return null;
+		}
+		$activity = '';
+		foreach (array_slice($parts, 2) as $part) {
+			if ($part !== '' && !is_numeric($part)) {
+				$activity = strtolower($part);
+				break;
+			}
+		}
+		return array('lat' => $lat, 'lng' => $lng, 'activity' => $activity);
+	}
+
+	/** Distance en mètres (formule de haversine). */
+	public static function distance($lat1, $lng1, $lat2, $lng2) {
+		$r = 6371008.8;
+		$dLat = deg2rad($lat2 - $lat1);
+		$dLng = deg2rad($lng2 - $lng1);
+		$a = sin($dLat / 2) ** 2 + cos(deg2rad($lat1)) * cos(deg2rad($lat2)) * sin($dLng / 2) ** 2;
+		return 2 * $r * asin(min(1, sqrt($a)));
+	}
+
+	private function approachKey($cmdId) {
+		return 'ezvizportail::approach::' . $this->getId() . '::' . $cmdId;
+	}
+
+	/** Position actuelle d'une commande (bouton « Position actuelle »). */
+	public static function currentPosition($ref) {
+		$ref = trim(preg_split('/\s*(?:&&|;|,)\s*/', trim((string) $ref))[0] ?? '');
+		$cmd = preg_match('/^#?(\d+)#?$/', $ref, $m) ? cmd::byId($m[1]) : cmd::byString($ref);
+		if (!is_object($cmd) || $cmd->getType() !== 'info') {
+			throw new Exception(__('Commande de position introuvable', __FILE__) . ' : ' . $ref);
+		}
+		$pos = self::parsePosition($cmd->execCmd());
+		if ($pos === null) {
+			throw new Exception(__('Cette commande ne contient pas de position (latitude,longitude)', __FILE__));
+		}
+		return array('lat' => round($pos['lat'], 6), 'lng' => round($pos['lng'], 6), 'date' => $cmd->getValueDate());
+	}
+
+	/** État de suivi de chaque commande de position (pour la page de l'équipement). */
+	public function approachStatus() {
+		$rows = array();
+		foreach ($this->resolveCmds('auto_cmds', 'info') as $cmd) {
+			$state = json_decode((string) cache::byKey($this->approachKey($cmd->getId()))->getValue(''), true);
+			$rows[] = array(
+				'cmd' => $cmd->getHumanName(),
+				'value' => (string) $cmd->execCmd(),
+				'distance' => is_array($state) ? (int) round($state['d']) : null,
+				'armed' => is_array($state) ? (bool) $state['armed'] : null,
+				'inside' => is_array($state) ? (bool) $state['inside'] : null,
+				'time' => is_array($state) ? date('d/m/Y H:i:s', (int) $state['t']) : '',
+			);
+		}
+		return $rows;
+	}
+
+	public function handlePosition($cmdId, $value) {
+		if ((int) $this->getConfiguration('auto_enable', 0) !== 1 || $cmdId <= 0) {
+			return;
+		}
+		$pos = self::parsePosition($value);
+		$lat = $this->getConfiguration('auto_lat', '');
+		$lng = $this->getConfiguration('auto_lng', '');
+		if ($pos === null) {
+			log::add(__CLASS__, 'debug', $this->getHumanName() . ' : approche : position illisible (' . $value . ')');
+			return;
+		}
+		if ($lat === '' || $lng === '') {
+			log::add(__CLASS__, 'warning', $this->getHumanName() . ' : approche : coordonnées du portail non renseignées');
+			return;
+		}
+		$openRadius = (int) $this->getConfiguration('auto_rayon', 50);
+		$closeRadius = $openRadius + 15;
+		$armRadius = max($openRadius + 50, (int) $this->getConfiguration('auto_armement', 150));
+		$d = self::distance((float) $lat, (float) $lng, $pos['lat'], $pos['lng']);
+		$this->checkAndUpdateCmd('auto_distance', (int) round($d));
+
+		$key = $this->approachKey($cmdId);
+		$state = json_decode((string) cache::byKey($key)->getValue(''), true);
+		$who = $this->personName($cmdId);
+		if (!is_array($state)) {
+			// Première position connue : on observe sans agir.
+			$state = array('d' => $d, 'armed' => $d > $armRadius, 'inside' => $d <= $openRadius, 'out' => 0, 't' => time());
+			cache::set($key, json_encode($state));
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' à ' . round($d) . ' m (premier relevé)');
+			return;
+		}
+		log::add(__CLASS__, 'debug', $this->getHumanName() . ' : approche : ' . $who . ' à ' . round($d) . ' m (activité ' . ($pos['activity'] ?: '?') . ')');
+
+		$event = null;
+		if ($d > $armRadius && !$state['armed']) {
+			$state['armed'] = true;
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' s\'est éloigné (' . round($d) . ' m), ouverture au retour armée');
+		}
+		if ($d <= $openRadius) {
+			$state['out'] = 0;
+			if ($state['armed']) {
+				$state['armed'] = false;
+				$event = 'arrival';
+			}
+			$state['inside'] = true;
+		} elseif ($d > $closeRadius && $state['inside']) {
+			$state['out'] = (int) $state['out'] + 1;
+			// Deux relevés de suite hors zone (ou un relevé franchement loin) : départ confirmé.
+			if ($state['out'] >= 2 || $d > 2 * $closeRadius) {
+				$state['inside'] = false;
+				$state['out'] = 0;
+				$event = 'departure';
+			}
+		} elseif ($d <= $closeRadius) {
+			$state['out'] = 0;
+		}
+		$state['d'] = $d;
+		$state['t'] = time();
+		cache::set($key, json_encode($state));
+
+		if ($event === null) {
+			return;
+		}
+		if ((int) $this->getConfiguration('auto_vehicule', 0) === 1 && $pos['activity'] !== ''
+			&& !in_array($pos['activity'], array('in_vehicle', 'on_bicycle', 'automotive', 'cycling', 'driving', 'unknown'), true)) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' ' . ($event === 'arrival' ? 'arrive' : 'part') . ' à pied (' . $pos['activity'] . '), rien n\'est fait');
+			return;
+		}
+		$auto = $this->getCmd(null, 'auto_actif');
+		if (is_object($auto) && (int) $auto->execCmd() !== 1) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' ' . ($event === 'arrival' ? 'arrive' : 'part') . ', automatisme en pause');
+			return;
+		}
+		if ($event === 'arrival') {
+			$this->approachArrival($who, $d);
+		} else {
+			$this->approachDeparture($who, $d);
+		}
+	}
+
+	private function personName($cmdId) {
+		$cmd = cmd::byId($cmdId);
+		if (is_object($cmd)) {
+			$eq = $cmd->getEqLogic();
+			if (is_object($eq)) {
+				return $eq->getName();
+			}
+		}
+		return 'commande ' . $cmdId;
+	}
+
+	private function approachArrival($who, $d) {
+		$etat = $this->getCmd(null, 'etat');
+		if (is_object($etat) && (int) $etat->execCmd() === 1) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' arrive, portail déjà ouvert');
+			return;
+		}
+		try {
+			$this->openRelay($this->getConfiguration('relais_portail', 'gate'));
+		} catch (Exception $e) {
+			$this->approachNotify('Ouverture automatique impossible pour ' . $who . ' : ' . $e->getMessage());
+			return;
+		}
+		// On retient l'horodatage de l'état « ouvert » posé par cette ouverture automatique.
+		$etat = $this->getCmd(null, 'etat');
+		cache::set('ezvizportail::autoopen::' . $this->getId(), is_object($etat) ? (string) $etat->getValueDate() : '');
+		$this->checkAndUpdateCmd('derniere_action', 'Ouverture automatique (' . $who . ' à ' . round($d) . ' m) le ' . date('d/m/Y H:i:s'));
+		log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' à ' . round($d) . ' m, portail ouvert');
+		$this->approachNotify('Portail ouvert pour ' . $who . ' (' . round($d) . ' m) à ' . date('H:i'));
+	}
+
+	private function approachDeparture($who, $d) {
+		if ((int) $this->getConfiguration('auto_fermeture', 1) !== 1) {
+			return;
+		}
+		if ($this->getConfiguration('fermer_mode', 'virtuel') === 'virtuel') {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' part, fermeture en mode virtuel : rien n\'est envoyé');
+			return;
+		}
+		$etat = $this->getCmd(null, 'etat');
+		if (!is_object($etat) || (int) $etat->execCmd() !== 1) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' part, portail déjà fermé');
+			return;
+		}
+		$openedAt = strtotime((string) $etat->getValueDate());
+		$window = (int) $this->getConfiguration('auto_fenetre', 10) * 60;
+		if ($openedAt === false || time() - $openedAt > $window) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' part, portail ouvert depuis plus de ' . ($window / 60) . ' min : pas de fermeture automatique');
+			return;
+		}
+		$autoOpen = (string) cache::byKey('ezvizportail::autoopen::' . $this->getId())->getValue('');
+		if ($autoOpen !== '' && $autoOpen === (string) $etat->getValueDate()) {
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' repart, portail ouvert par l\'arrivée automatique : pas de fermeture');
+			return;
+		}
+		try {
+			$this->closeGate();
+		} catch (Exception $e) {
+			$this->approachNotify('Fermeture automatique impossible : ' . $e->getMessage());
+			return;
+		}
+		$this->checkAndUpdateCmd('derniere_action', 'Fermeture automatique derrière ' . $who . ' le ' . date('d/m/Y H:i:s'));
+		log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' à ' . round($d) . ' m, portail refermé');
+		$this->approachNotify('Portail refermé derrière ' . $who . ' à ' . date('H:i'));
+	}
+
+	private function approachNotify($message) {
+		foreach ($this->resolveCmds('auto_notif_cmd', 'action') as $cmd) {
+			try {
+				$cmd->execCmd(array('title' => 'Portail', 'message' => $message));
+			} catch (Exception $e) {
+				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : notification non envoyée via ' . $cmd->getHumanName() . ' : ' . $e->getMessage());
+			}
+		}
+	}
 }
 
 class ezvizportailCmd extends cmd {
@@ -917,6 +1222,12 @@ class ezvizportailCmd extends cmd {
 				break;
 			case 'photo_capture':
 				$eqLogic->takePhoto();
+				break;
+			case 'auto_on':
+				$eqLogic->checkAndUpdateCmd('auto_actif', 1);
+				break;
+			case 'auto_off':
+				$eqLogic->checkAndUpdateCmd('auto_actif', 0);
 				break;
 		}
 	}
