@@ -1,5 +1,9 @@
 # Changelog Ezviz Portail
 
+## 1.1.1
+* Notification d'appel vers plusieurs commandes à la fois (séparées par `&&`), par exemple les téléphones de toute la famille dans Jeedom Connect.
+* Le bouton de sélection ajoute la commande choisie à la liste au lieu de la remplacer.
+
 ## 1.1.0
 * Nouveau démon : une seule session Ezviz pour tout le plugin, relance automatique.
 * Appels entrants : notifications push Ezviz (temps réel) et lecture régulière de l'historique ; commandes « Appel en cours », « Dernier appel ».

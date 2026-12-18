@@ -98,7 +98,7 @@ Les notifications push nécessitent une connexion « profil mobile » : après l
 
 ### Notification quand on sonne
 
-Dans l'équipement, section *Appels et notifications* : choisissez une commande message (notification Jeedom Connect, Telegram…). La photo du visiteur est jointe. Tags du message : `#heure#`, `#date#`, `#evenement#`, `#equipement#`.
+Dans l'équipement, section *Appels et notifications* : choisissez une ou plusieurs commandes message (notification Jeedom Connect, Telegram…), séparées par `&&` : `#[Maison][Téléphone A][Interphone]# && #[Maison][Téléphone B][Interphone]#`. La photo du visiteur est jointe. Tags du message : `#heure#`, `#date#`, `#evenement#`, `#equipement#`.
 
 Avec Jeedom Connect, le titre `title Portail | gotoWidgetId 123` ouvre directement le widget caméra (123) quand on touche la notification.
 
