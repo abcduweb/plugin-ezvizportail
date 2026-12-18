@@ -203,6 +203,98 @@ $eqLogics = eqLogic::byType($plugin->getId());
 										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="notif_motion">{{Notifier aussi les détections de personne}}</label>
 									</div>
 								</div>
+
+								<legend><i class="fas fa-location-arrow"></i> {{Ouverture automatique à l'approche}}</legend>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Activer}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Ouvre le portail quand une personne revient et arrive à moins de la distance choisie ; peut le refermer quand elle repart. Les commandes « Approche auto ON / OFF » mettent l'automatisme en pause.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="auto_enable">{{Activer}}</label>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Commande(s) de position}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commande info « latitude,longitude » mise à jour par le téléphone (ex. Position de Jeedom Connect). Plusieurs personnes : séparez par &&.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_cmds" placeholder="#[Maison][Téléphone][Position]#">
+											<span class="input-group-btn">
+												<a class="btn btn-default" id="bt_ezvizAutoCmd"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Position du portail}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Latitude et longitude du portail. « Position actuelle » reprend la position du premier téléphone : utilisez-le debout devant le portail.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_lat" placeholder="{{Latitude}}">
+									</div>
+									<div class="col-sm-3">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_lng" placeholder="{{Longitude}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default" id="bt_ezvizAutoHere" title="{{Position actuelle}}"><i class="fas fa-crosshairs"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Distance d'ouverture (m)}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{15 à 500 m. Le portail s'ouvre en dessous de cette distance. La fermeture au départ se fait 15 m plus loin.}}"></i></sup>
+									</label>
+									<div class="col-sm-2">
+										<input type="number" min="15" max="500" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_rayon" placeholder="50">
+									</div>
+									<label class="col-sm-2 control-label">{{Armement (m)}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Il faut s'être éloigné au-delà de cette distance pour que le retour ouvre le portail (évite les ouvertures intempestives quand on est à la maison).}}"></i></sup>
+									</label>
+									<div class="col-sm-2">
+										<input type="number" min="65" max="5000" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_armement" placeholder="150">
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Fermeture au départ}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Referme le portail quand la personne quitte la zone, seulement s'il a été ouvert depuis moins de la durée indiquée et pas par l'ouverture automatique (moteur pas à pas ou verrouillage).}}"></i></sup>
+									</label>
+									<div class="col-sm-4">
+										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="auto_fermeture" checked>{{Refermer si ouvert depuis moins de}}</label>
+									</div>
+									<div class="col-sm-2">
+										<div class="input-group">
+											<input type="number" min="1" max="120" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_fenetre" placeholder="10">
+											<span class="input-group-addon">min</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Options}}</label>
+									<div class="col-sm-6">
+										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="auto_vehicule">{{Seulement en véhicule ou à vélo (si le téléphone l'indique)}}</label>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Notification}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commande(s) message prévenue(s) à chaque ouverture ou fermeture automatique. Plusieurs : séparez par &&.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_notif_cmd" placeholder="{{Aucune}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default" id="bt_ezvizAutoNotif"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Suivi}}</label>
+									<div class="col-sm-6">
+										<div id="ezvizApproach" class="small"><i>{{Enregistrez puis rechargez la page pour voir les distances.}}</i></div>
+									</div>
+								</div>
 							</fieldset>
 						</form>
 					</div>
