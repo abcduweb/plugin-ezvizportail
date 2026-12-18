@@ -832,22 +832,43 @@ class ezvizportail extends eqLogic {
 		}
 	}
 
-	private function sendNotification($kind, $label, $when) {
-		$ref = trim((string) $this->getConfiguration('notif_cmd', ''));
-		if ($ref === '') {
-			return;
+	/**
+	 * Résout la liste des commandes de notification.
+	 * Plusieurs commandes peuvent être séparées par « && », « , » ou « ; ».
+	 */
+	private function notificationCommands() {
+		$raw = trim((string) $this->getConfiguration('notif_cmd', ''));
+		if ($raw === '') {
+			return array();
 		}
-		try {
-			if (preg_match('/^#(\d+)#$/', $ref, $m)) {
-				$cmd = cmd::byId($m[1]);
-			} else {
-				$cmd = cmd::byString($ref);
+		$cmds = array();
+		foreach (preg_split('/\s*(?:&&|;|,)\s*/', $raw) as $ref) {
+			$ref = trim($ref);
+			if ($ref === '') {
+				continue;
 			}
-		} catch (Exception $e) {
 			$cmd = null;
+			try {
+				if (preg_match('/^#?(\d+)#?$/', $ref, $m)) {
+					$cmd = cmd::byId($m[1]);
+				} else {
+					$cmd = cmd::byString($ref);
+				}
+			} catch (Exception $e) {
+				$cmd = null;
+			}
+			if (!is_object($cmd) || $cmd->getType() !== 'action') {
+				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : commande de notification introuvable (' . $ref . ')');
+				continue;
+			}
+			$cmds[$cmd->getId()] = $cmd;
 		}
-		if (!is_object($cmd) || $cmd->getType() !== 'action') {
-			log::add(__CLASS__, 'warning', $this->getHumanName() . ' : commande de notification introuvable (' . $ref . ')');
+		return array_values($cmds);
+	}
+
+	private function sendNotification($kind, $label, $when) {
+		$cmds = $this->notificationCommands();
+		if (count($cmds) === 0) {
 			return;
 		}
 		$defaults = array(
@@ -870,10 +891,12 @@ class ezvizportail extends eqLogic {
 		if (file_exists($image) && (int) $this->getConfiguration('notif_photo', 1) === 1) {
 			$options['files'] = array($image);
 		}
-		try {
-			$cmd->execCmd($options);
-		} catch (Exception $e) {
-			log::add(__CLASS__, 'warning', $this->getHumanName() . ' : notification non envoyée : ' . $e->getMessage());
+		foreach ($cmds as $cmd) {
+			try {
+				$cmd->execCmd($options);
+			} catch (Exception $e) {
+				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : notification non envoyée via ' . $cmd->getHumanName() . ' : ' . $e->getMessage());
+			}
 		}
 	}
 }
