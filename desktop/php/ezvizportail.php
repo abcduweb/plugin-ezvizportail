@@ -169,11 +169,11 @@ $eqLogics = eqLogic::byType($plugin->getId());
 								</div>
 								<div class="form-group">
 									<label class="col-sm-4 control-label">{{Commande de notification}}
-										<sup><i class="fas fa-question-circle tooltips" title="{{Commande message envoyée quand on sonne (ex. notification Jeedom Connect, Telegram). La photo du visiteur est jointe.}}"></i></sup>
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commande(s) message envoyée(s) quand on sonne (ex. notification Jeedom Connect, Telegram). Plusieurs commandes : séparez-les par &&. La photo du visiteur est jointe.}}"></i></sup>
 									</label>
 									<div class="col-sm-6">
 										<div class="input-group">
-											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="notif_cmd" placeholder="{{Aucune}}">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="notif_cmd" placeholder="{{Aucune (plusieurs : #cmd1# && #cmd2#)}}">
 											<span class="input-group-btn">
 												<a class="btn btn-default" id="bt_ezvizNotifCmd"><i class="fas fa-list-alt"></i></a>
 											</span>
