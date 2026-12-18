@@ -2,7 +2,7 @@
   "id": "ezvizportail",
   "name": "Ezviz Portail",
   "description": {
-    "fr_FR": "Interphone vidéo Ezviz HP7 / CP7 dans Jeedom : ouverture du portail et de la porte, appel entrant avec photo du visiteur, notifications, vidéo en direct de la platine, historique des événements."
+    "fr_FR": "Interphone vidéo Ezviz HP7 / CP7 dans Jeedom : ouverture du portail et de la porte, appel entrant avec photo du visiteur, notifications, vidéo en direct de la platine, historique des événements, ouverture automatique à l'approche."
   },
   "licence": "AGPL",
   "author": "ABCduWeb",

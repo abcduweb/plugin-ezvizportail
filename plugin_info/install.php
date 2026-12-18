@@ -32,4 +32,7 @@ function ezvizportail_update() {
 
 function ezvizportail_remove() {
 	ezvizportail::deamon_stop();
+	foreach (listener::byClass('ezvizportail') as $listener) {
+		$listener->remove();
+	}
 }
