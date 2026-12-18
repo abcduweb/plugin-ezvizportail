@@ -1,0 +1,26 @@
+# Changelog Ezviz Portail
+
+## 1.1.0
+* Nouveau démon : une seule session Ezviz pour tout le plugin, relance automatique.
+* Appels entrants : notifications push Ezviz (temps réel) et lecture régulière de l'historique ; commandes « Appel en cours », « Dernier appel ».
+* Photo du visiteur à chaque appel ou passage, commande « Prendre une photo », commande « Photo ».
+* Notification à l'appel (Jeedom Connect, Telegram…) avec la photo jointe.
+* Vidéo en direct de la platine (flux cloud Ezviz) en MPEG-TS pour Jeedom Connect / VLC et en MJPEG pour le navigateur, avec aperçu dans la page de l'équipement.
+* Détection de personne, ouvertures par badge / moniteur / application Ezviz dans « Dernier événement », état « En ligne ».
+* Mode pas à pas : les ouvertures faites hors de Jeedom inversent la position estimée.
+* Dépendances : ajout de ffmpeg ; réinstallation plus rapide si l'environnement Python est déjà valide.
+
+## 1.0.2
+* Nouveau mode « Impulsion (moteur en mode pas à pas) » pour la commande « Fermer » : elle envoie la même impulsion que « Ouvrir ».
+* Dans ce mode, l'état reste ouvert après « Ouvrir » et fermé après « Fermer » (position estimée), ce qui convient à Google Home / Alexa.
+
+## 1.0.1
+* Correction : la page de configuration plantait (erreur 500) une fois connecté, car Jeedom renvoie le jeton déjà décodé.
+* Diagnostic de connexion dans le log du plugin (étapes, code de réponse Ezviz, longueur du mot de passe reçu ; jamais le mot de passe lui-même).
+* Code d'erreur Ezviz affiché dans le message d'échec.
+* Option « Méthode de connexion » : standard (v6) ou ancienne méthode (v5).
+
+## 1.0.0
+* Première version : ouverture du portail / de la porte d'un interphone Ezviz HP7 / CP7 depuis Jeedom.
+* Connexion au compte Ezviz avec gestion du CAPTCHA et du code de vérification (e-mail / SMS).
+* Détection des appareils du compte, commande « Ouvrir », « Ouvrir 2e relais », « Fermer » (virtuel ou verrouillage), état temporisé.
