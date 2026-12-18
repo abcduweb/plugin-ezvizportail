@@ -53,6 +53,19 @@ class ezvizportail extends eqLogic {
 		return $dir;
 	}
 
+	/** Dossier persistant du plugin (journal, clips vidéo). */
+	public static function storeDir($sub = '') {
+		$dir = self::pluginDir() . '/data' . ($sub !== '' ? '/' . $sub : '');
+		if (!is_dir($dir)) {
+			@mkdir($dir, 0775, true);
+		}
+		return $dir;
+	}
+
+	public static function clipsDir() {
+		return self::storeDir('clips');
+	}
+
 	public static function daemonPort() {
 		$port = (int) config::byKey('daemon_port', __CLASS__, self::DAEMON_PORT);
 		return ($port >= 1024 && $port <= 65535) ? $port : self::DAEMON_PORT;
@@ -260,7 +273,11 @@ class ezvizportail extends eqLogic {
 			case 'config':
 				$equipments = array();
 				foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
-					$equipments[] = array('id' => (int) $eqLogic->getId(), 'serial' => (string) $eqLogic->getConfiguration('serial', ''));
+					$equipments[] = array(
+						'id' => (int) $eqLogic->getId(),
+						'serial' => (string) $eqLogic->getConfiguration('serial', ''),
+						'clip_seconds' => (int) $eqLogic->getConfiguration('clip_duree', 15),
+					);
 				}
 				return array_merge(array('status' => 'ok'), self::accountParams(), array(
 					'login_api' => (string) config::byKey('login_api', __CLASS__, ''),
@@ -272,6 +289,7 @@ class ezvizportail extends eqLogic {
 					'mjpeg_width' => 960,
 					'mjpeg_fps' => 5,
 					'ffmpeg' => trim((string) shell_exec('command -v ffmpeg 2>/dev/null')) ?: 'ffmpeg',
+					'clips_dir' => self::clipsDir(),
 					'equipments' => $equipments,
 				));
 			case 'token':
@@ -305,6 +323,12 @@ class ezvizportail extends eqLogic {
 			case 'event':
 				$eqLogic->handleEvent($payload);
 				break;
+			case 'clip':
+				$eqLogic->handleClip((string) ($payload['file'] ?? ''), (int) ($payload['time'] ?? time()), (int) ($payload['duration'] ?? 0));
+				break;
+			case 'clip_error':
+				$eqLogic->journal('clip', 'Clip vidéo non enregistré : ' . substr((string) ($payload['message'] ?? 'erreur inconnue'), 0, 120));
+				break;
 		}
 		return array('status' => 'ok');
 	}
@@ -337,6 +361,15 @@ class ezvizportail extends eqLogic {
 			$params = array_merge(array('apikey' => jeedom::getApiKey(__CLASS__)), $params);
 		}
 		return '/plugins/ezvizportail/core/php/media.php?' . http_build_query($params);
+	}
+
+	/** Page « Historique » (journal + clips), utilisable dans un widget Web View. */
+	public function historyUrl($withKey = false) {
+		$params = array('eq' => $this->getId());
+		if ($withKey) {
+			$params = array_merge(array('apikey' => jeedom::getApiKey(__CLASS__)), $params);
+		}
+		return '/plugins/ezvizportail/core/php/history.php?' . http_build_query($params);
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -647,15 +680,33 @@ class ezvizportail extends eqLogic {
 			$value = str_replace(',', '.', trim((string) $this->getConfiguration($key, '')));
 			$this->setConfiguration($key, is_numeric($value) ? $value : '');
 		}
-		$this->_daemonKey = $this->getConfiguration('serial', '') . '|' . $this->getIsEnable();
+		$bounds = array(
+			'capteur_delai' => array(0, 30, 3), 'alerte_ouvert' => array(0, 1440, 0), 'alerte_repeter' => array(0, 1440, 0),
+			'auto_refermer' => array(0, 120, 0), 'clip_duree' => array(0, 60, 15), 'clip_garder' => array(1, 500, 20),
+		);
+		foreach ($bounds as $key => $b) {
+			$raw = $this->getConfiguration($key, '');
+			$value = ($raw === '' || $raw === null) ? $b[2] : (int) $raw;
+			$this->setConfiguration($key, max($b[0], min($b[1], $value)));
+		}
+		if (!in_array($this->getConfiguration('clip_notif', ''), array('jamais', 'absence', 'toujours'), true)) {
+			$this->setConfiguration('clip_notif', 'absence');
+		}
+		$plage = trim((string) $this->getConfiguration('auto_plage', ''));
+		if ($plage !== '' && self::parseTimeRange($plage) === null) {
+			throw new Exception(__('Plage horaire invalide (format attendu 06:30-22:00)', __FILE__) . ' : ' . $plage);
+		}
+		$this->_daemonKey = $this->getConfiguration('serial', '') . '|' . $this->getIsEnable() . '|' . $this->getConfiguration('clip_duree', 15);
 	}
 
 	private $_daemonKey = null;
 
 	public function preRemove() {
-		$listener = listener::byClassAndFunction(__CLASS__, 'onPosition', array('eqLogic_id' => intval($this->getId())));
-		if (is_object($listener)) {
-			$listener->remove();
+		foreach (array('onPosition', 'onSensor') as $function) {
+			$listener = listener::byClassAndFunction(__CLASS__, $function, array('eqLogic_id' => intval($this->getId())));
+			if (is_object($listener)) {
+				$listener->remove();
+			}
 		}
 	}
 
@@ -677,10 +728,21 @@ class ezvizportail extends eqLogic {
 		$this->ensureCmd('auto_on', 'Approche auto ON', 'action', 'other', array('order' => 15, 'value' => 'auto_actif'));
 		$this->ensureCmd('auto_off', 'Approche auto OFF', 'action', 'other', array('order' => 16, 'value' => 'auto_actif'));
 		$this->ensureCmd('auto_distance', 'Distance au portail', 'info', 'numeric', array('order' => 17, 'unite' => 'm', 'visible' => 0));
+		$this->ensureCmd('impulsion', 'Impulsion', 'action', 'other', array('order' => 18));
+		$this->ensureCmd('journal', 'Journal', 'info', 'string', array('order' => 19));
+		$this->ensureCmd('dernier_clip', 'Dernier clip', 'info', 'string', array('order' => 20, 'visible' => 0));
+		$this->ensureCmd('ouvert_depuis', 'Ouvert depuis', 'info', 'numeric', array('order' => 21, 'unite' => 'min', 'visible' => 0));
+		$this->ensureCmd('clip_enregistrer', 'Enregistrer un clip', 'action', 'other', array('order' => 22));
 		if ($created) {
 			$this->checkAndUpdateCmd('auto_actif', 1);
 		}
 		$this->syncApproachListener();
+		$this->syncSensorListener();
+		$sensor = $this->sensorCmd();
+		if (is_object($sensor)) {
+			// L'état suit le capteur dès son ajout.
+			$this->applySensorState(self::sensorOpen($sensor->execCmd(), (int) $this->getConfiguration('capteur_valeur_ouvert', 0)), false);
+		}
 
 		// Le démon garde la liste des équipements : on le relance si elle change.
 		$previous = cache::byKey('ezvizportail::daemonkey::' . $this->getId())->getValue('');
@@ -750,30 +812,56 @@ class ezvizportail extends eqLogic {
 		cache::set('ezvizportail::owncmd::' . $this->getId(), time());
 	}
 
-	public function openRelay($relay) {
-		$serial = trim((string) $this->getConfiguration('serial', ''));
-		$this->markOwnCommand();
-		try {
-			self::bridgeOrThrow('unlock', array('serial' => $serial, 'relay' => $relay, 'eqLogic_id' => (int) $this->getId()));
-		} catch (Exception $e) {
-			$this->checkAndUpdateCmd('statut', $e->getMessage());
-			log::add(__CLASS__, 'error', $this->getHumanName() . ' : ouverture impossible : ' . $e->getMessage());
-			throw $e;
+	public function openRelay($relay, $source = 'Jeedom') {
+		$gate = $relay === $this->getConfiguration('relais_portail', 'gate');
+		$sensor = $this->hasSensor();
+		if ($gate && $sensor && $this->isStepByStep() && $this->gateState() === 1) {
+			// Moteur pas à pas : une impulsion sur un portail déjà ouvert le refermerait.
+			$this->checkAndUpdateCmd('statut', 'Portail déjà ouvert');
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : « Ouvrir » ignoré, le capteur indique un portail déjà ouvert');
+			return false;
 		}
+		$this->pulse($relay, $source);
 		$label = $relay === 'door' ? 'porte' : 'portail';
 		$now = date('d/m/Y H:i:s');
 		$this->checkAndUpdateCmd('derniere_action', 'Ouverture ' . $label . ' le ' . $now);
 		$this->checkAndUpdateCmd('statut', 'OK');
-		log::add(__CLASS__, 'info', $this->getHumanName() . ' : ouverture ' . $label . ' envoyée');
+		log::add(__CLASS__, 'info', $this->getHumanName() . ' : ouverture ' . $label . ' envoyée (' . $source . ')');
+		$this->journal('ouverture', 'Ouverture ' . ($relay === 'door' ? 'de la porte' : 'du portail'), array('source' => $source));
 
-		if ($relay === $this->getConfiguration('relais_portail', 'gate')) {
+		if ($gate && !$sensor) {
 			$this->checkAndUpdateCmd('etat', 1);
 			if ($this->isStepByStep()) {
 				// Moteur pas à pas : l'état reste « ouvert » jusqu'à la commande « Fermer ».
 				cache::set('ezvizportail::reset::' . $this->getId() . '::etat', 0);
-				return;
+				return true;
 			}
 			$this->scheduleReset('etat', (int) $this->getConfiguration('duree_etat', 5));
+		}
+		return true;
+	}
+
+	/** Impulsion brute sur un relais (sans contrôle d'état). */
+	private function pulse($relay, $source) {
+		$this->markOwnCommand();
+		try {
+			self::bridgeOrThrow('unlock', array('serial' => trim((string) $this->getConfiguration('serial', '')), 'relay' => $relay, 'eqLogic_id' => (int) $this->getId()));
+		} catch (Exception $e) {
+			$this->checkAndUpdateCmd('statut', $e->getMessage());
+			log::add(__CLASS__, 'error', $this->getHumanName() . ' : commande impossible (' . $source . ') : ' . $e->getMessage());
+			$this->journal('erreur', 'Commande du portail impossible : ' . substr($e->getMessage(), 0, 120), array('source' => $source));
+			throw $e;
+		}
+	}
+
+	/** Commande « Impulsion » : toujours envoyée, quel que soit l'état connu. */
+	public function rawPulse($source = 'Jeedom') {
+		$relay = $this->getConfiguration('relais_portail', 'gate');
+		$this->pulse($relay, $source);
+		$this->checkAndUpdateCmd('statut', 'OK');
+		$this->journal('impulsion', 'Impulsion sur le portail', array('source' => $source));
+		if (!$this->hasSensor() && $this->isStepByStep()) {
+			$this->checkAndUpdateCmd('etat', $this->gateState() === 1 ? 0 : 1);
 		}
 	}
 
@@ -781,21 +869,25 @@ class ezvizportail extends eqLogic {
 		return $this->getConfiguration('fermer_mode', 'virtuel') === 'impulsion';
 	}
 
-	public function closeGate() {
+	/** 1 = ouvert, 0 = fermé (capteur si présent, sinon position estimée). */
+	public function gateState() {
+		$etat = $this->getCmd(null, 'etat');
+		return is_object($etat) ? ((int) $etat->execCmd() === 1 ? 1 : 0) : 0;
+	}
+
+	public function closeGate($source = 'Jeedom') {
+		$sensor = $this->hasSensor();
 		if ($this->isStepByStep()) {
-			// Moteur pas à pas : une nouvelle impulsion sur le même relais referme le portail.
-			$relay = $this->getConfiguration('relais_portail', 'gate');
-			$this->markOwnCommand();
-			try {
-				self::bridgeOrThrow('unlock', array('serial' => trim((string) $this->getConfiguration('serial', '')), 'relay' => $relay, 'eqLogic_id' => (int) $this->getId()));
-			} catch (Exception $e) {
-				$this->checkAndUpdateCmd('statut', $e->getMessage());
-				log::add(__CLASS__, 'error', $this->getHumanName() . ' : fermeture impossible : ' . $e->getMessage());
-				throw $e;
+			if ($sensor && $this->gateState() === 0) {
+				$this->checkAndUpdateCmd('statut', 'Portail déjà fermé');
+				log::add(__CLASS__, 'info', $this->getHumanName() . ' : « Fermer » ignoré, le capteur indique un portail déjà fermé');
+				return false;
 			}
+			// Moteur pas à pas : une nouvelle impulsion sur le même relais referme le portail.
+			$this->pulse($this->getConfiguration('relais_portail', 'gate'), $source);
 			cache::set('ezvizportail::reset::' . $this->getId() . '::etat', 0);
 			$this->checkAndUpdateCmd('statut', 'OK');
-			log::add(__CLASS__, 'info', $this->getHumanName() . ' : impulsion de fermeture envoyée (moteur pas à pas)');
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : impulsion de fermeture envoyée (' . $source . ')');
 		} elseif ($this->getConfiguration('fermer_mode', 'virtuel') === 'verrouillage') {
 			$relay = $this->getConfiguration('relais_portail', 'gate');
 			try {
@@ -806,12 +898,16 @@ class ezvizportail extends eqLogic {
 				throw $e;
 			}
 			$this->checkAndUpdateCmd('statut', 'OK');
-			log::add(__CLASS__, 'info', $this->getHumanName() . ' : commande de verrouillage envoyée');
+			log::add(__CLASS__, 'info', $this->getHumanName() . ' : commande de verrouillage envoyée (' . $source . ')');
 		} else {
 			log::add(__CLASS__, 'info', $this->getHumanName() . ' : « Fermer » en mode virtuel (aucune commande envoyée à l\'interphone)');
 		}
-		$this->checkAndUpdateCmd('etat', 0);
+		if (!$sensor) {
+			$this->checkAndUpdateCmd('etat', 0);
+		}
 		$this->checkAndUpdateCmd('derniere_action', 'Fermeture portail le ' . date('d/m/Y H:i:s'));
+		$this->journal('fermeture', 'Fermeture du portail', array('source' => $source));
+		return true;
 	}
 
 	public function takePhoto() {
@@ -842,7 +938,18 @@ class ezvizportail extends eqLogic {
 				$this->checkAndUpdateCmd('appel', 1);
 				$this->checkAndUpdateCmd('dernier_appel', date('d/m/Y H:i:s', $when));
 				$this->scheduleReset('appel', (int) $this->getConfiguration('duree_appel', 60));
-				$this->sendNotification('ring', $label, $when);
+				$absent = $this->nobodyHome();
+				cache::set('ezvizportail::lastring::' . $this->getId(), json_encode(array('t' => $when, 'absent' => $absent)));
+				$this->journal('appel', $absent ? 'On a sonné (personne à la maison)' : 'On a sonné', array('photo' => !empty($event['image'])));
+				$absenceCmds = $absent ? $this->resolveCmds('absence_notif_cmd', 'action') : array();
+				if ($absent && count($absenceCmds) === 0) {
+					$this->sendNotification('ring_absent', $label, $when);
+				} else {
+					$this->sendNotification('ring', $label, $when);
+					if ($absent) {
+						$this->sendNotification('ring_absent', $label, $when, $absenceCmds);
+					}
+				}
 				break;
 			case 'motion':
 				$this->checkAndUpdateCmd('detection', 1);
@@ -856,7 +963,10 @@ class ezvizportail extends eqLogic {
 				$own = (int) cache::byKey('ezvizportail::owncmd::' . $this->getId())->getValue(0);
 				$isOurs = $own > 0 && abs($when - $own) <= 40;
 				$gateRelay = $this->getConfiguration('relais_portail', 'gate');
-				if (!$isOurs && ($event['relay'] ?? 'gate') === $gateRelay) {
+				if (!$isOurs) {
+					$this->journal('ouverture', (($event['relay'] ?? 'gate') === 'door' ? 'Ouverture de la porte' : 'Ouverture du portail'), array('source' => self::methodSource((string) ($event['method'] ?? ''))));
+				}
+				if (!$isOurs && ($event['relay'] ?? 'gate') === $gateRelay && !$this->hasSensor()) {
 					// Ouverture faite hors de Jeedom (badge, moniteur, appli Ezviz).
 					if ($this->isStepByStep()) {
 						$current = (int) $this->getCmd(null, 'etat')->execCmd();
@@ -908,25 +1018,32 @@ class ezvizportail extends eqLogic {
 		return $this->resolveCmds('notif_cmd', 'action');
 	}
 
-	private function sendNotification($kind, $label, $when) {
-		$cmds = $this->notificationCommands();
+	private function sendNotification($kind, $label, $when, array $cmds = null) {
+		if ($cmds === null) {
+			$cmds = $this->notificationCommands();
+		}
 		if (count($cmds) === 0) {
 			return;
 		}
 		$defaults = array(
 			'ring' => array('Portail', 'On sonne au portail (#heure#)'),
 			'motion' => array('Portail', 'Quelqu\'un est devant le portail (#heure#)'),
+			'ring_absent' => array('Portail', 'On sonne au portail et personne n\'est à la maison (#heure#)'),
 		);
 		$title = trim((string) $this->getConfiguration('notif_title', '')) ?: $defaults[$kind][0];
-		$message = $kind === 'ring'
-			? (trim((string) $this->getConfiguration('notif_message', '')) ?: $defaults['ring'][1])
-			: $defaults['motion'][1];
+		if ($kind === 'ring') {
+			$message = trim((string) $this->getConfiguration('notif_message', '')) ?: $defaults['ring'][1];
+		} elseif ($kind === 'ring_absent') {
+			$message = trim((string) $this->getConfiguration('absence_message', '')) ?: $defaults['ring_absent'][1];
+		} else {
+			$message = $defaults['motion'][1];
+		}
 		$tags = array('#heure#' => date('H:i:s', $when), '#date#' => date('d/m/Y', $when), '#evenement#' => $label, '#equipement#' => $this->getName());
 		$options = array(
 			'title' => str_replace(array_keys($tags), array_values($tags), $title),
 			'message' => str_replace(array_keys($tags), array_values($tags), $message),
 		);
-		$image = self::dataDir() . '/' . $this->getId() . '_' . ($kind === 'ring' ? 'ring' : 'motion') . '.jpg';
+		$image = self::dataDir() . '/' . $this->getId() . '_' . ($kind === 'motion' ? 'motion' : 'ring') . '.jpg';
 		if (!file_exists($image)) {
 			$image = self::dataDir() . '/' . $this->getId() . '_last.jpg';
 		}
@@ -948,11 +1065,20 @@ class ezvizportail extends eqLogic {
 
 	/** Crée, met à jour ou supprime l'écouteur des commandes de position. */
 	public function syncApproachListener() {
-		$listener = listener::byClassAndFunction(__CLASS__, 'onPosition', array('eqLogic_id' => intval($this->getId())));
 		$cmds = array();
 		if ($this->getIsEnable() && (int) $this->getConfiguration('auto_enable', 0) === 1) {
 			$cmds = $this->resolveCmds('auto_cmds', 'info');
 		}
+		$this->syncListener('onPosition', $cmds);
+	}
+
+	public function syncSensorListener() {
+		$sensor = $this->getIsEnable() ? $this->sensorCmd() : null;
+		$this->syncListener('onSensor', is_object($sensor) ? array($sensor) : array());
+	}
+
+	private function syncListener($function, array $cmds) {
+		$listener = listener::byClassAndFunction(__CLASS__, $function, array('eqLogic_id' => intval($this->getId())));
 		if (count($cmds) === 0) {
 			if (is_object($listener)) {
 				$listener->remove();
@@ -963,7 +1089,7 @@ class ezvizportail extends eqLogic {
 			$listener = new listener();
 		}
 		$listener->setClass(__CLASS__);
-		$listener->setFunction('onPosition');
+		$listener->setFunction($function);
 		$listener->setOption(array('eqLogic_id' => intval($this->getId())));
 		$listener->emptyEvent();
 		foreach ($cmds as $cmd) {
@@ -1123,10 +1249,84 @@ class ezvizportail extends eqLogic {
 			return;
 		}
 		if ($event === 'arrival') {
+			$blocked = $this->approachBlockedReason();
+			if ($blocked !== '') {
+				log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' arrive, ouverture non faite (' . $blocked . ')');
+				$this->journal('auto', 'Ouverture automatique non faite pour ' . $who . ' : ' . $blocked);
+				$this->approachNotify('Ouverture automatique non faite pour ' . $who . ' : ' . $blocked);
+				return;
+			}
 			$this->approachArrival($who, $d);
 		} else {
 			$this->approachDeparture($who, $d);
 		}
+	}
+
+	/** Plage horaire « HH:MM-HH:MM » → minutes [début, fin], ou null si invalide. */
+	public static function parseTimeRange($range) {
+		if (!preg_match('/^\s*(\d{1,2})[:h](\d{2})\s*-\s*(\d{1,2})[:h](\d{2})\s*$/', (string) $range, $m)) {
+			return null;
+		}
+		$start = (int) $m[1] * 60 + (int) $m[2];
+		$end = (int) $m[3] * 60 + (int) $m[4];
+		if ($start > 1440 || $end > 1440 || (int) $m[2] > 59 || (int) $m[4] > 59) {
+			return null;
+		}
+		return array($start, $end);
+	}
+
+	public static function inTimeRange($range, $time = null) {
+		$bounds = self::parseTimeRange($range);
+		if ($bounds === null) {
+			return true;
+		}
+		$time = $time ?? time();
+		$now = (int) date('G', $time) * 60 + (int) date('i', $time);
+		list($start, $end) = $bounds;
+		return $start <= $end ? ($now >= $start && $now < $end) : ($now >= $start || $now < $end);
+	}
+
+	/** Évalue une condition Jeedom (ex. « #[Maison][Alarme][Statut]# == 0 »). */
+	public static function evaluateCondition($expression) {
+		if (method_exists('jeedom', 'evaluateExpression')) {
+			$result = jeedom::evaluateExpression($expression);
+		} else {
+			$result = evaluate(scenarioExpression::setTags(jeedom::fromHumanReadable($expression)));
+		}
+		if (is_bool($result)) {
+			return $result;
+		}
+		$text = strtolower(trim((string) $result));
+		if (in_array($text, array('true', 'vrai', 'on'), true)) {
+			return true;
+		}
+		return is_numeric($text) && (float) $text != 0;
+	}
+
+	/** Raison pour laquelle l'ouverture automatique est bloquée ('' si elle est permise). */
+	public function approachBlockedReason($time = null) {
+		$range = trim((string) $this->getConfiguration('auto_plage', ''));
+		if ($range !== '' && !self::inTimeRange($range, $time)) {
+			return 'hors de la plage horaire ' . $range;
+		}
+		$condition = trim((string) $this->getConfiguration('auto_condition', ''));
+		if ($condition !== '') {
+			try {
+				if (!self::evaluateCondition($condition)) {
+					return 'condition non remplie';
+				}
+			} catch (Exception $e) {
+				log::add(__CLASS__, 'warning', $this->getHumanName() . ' : condition d\'ouverture automatique invalide : ' . $e->getMessage());
+				return 'condition invalide';
+			}
+		}
+		return '';
+	}
+
+	/** Le portail actuellement ouvert l'a-t-il été par l'arrivée automatique ? */
+	public function isAutoOpening($openedAt) {
+		$auto = (int) cache::byKey('ezvizportail::autoopen::' . $this->getId())->getValue(0);
+		return $auto > 0 && $openedAt !== false && abs((int) $openedAt - $auto) <= 120;
 	}
 
 	private function personName($cmdId) {
@@ -1147,14 +1347,14 @@ class ezvizportail extends eqLogic {
 			return;
 		}
 		try {
-			$this->openRelay($this->getConfiguration('relais_portail', 'gate'));
+			if (!$this->openRelay($this->getConfiguration('relais_portail', 'gate'), 'Approche automatique (' . $who . ')')) {
+				return;
+			}
 		} catch (Exception $e) {
 			$this->approachNotify('Ouverture automatique impossible pour ' . $who . ' : ' . $e->getMessage());
 			return;
 		}
-		// On retient l'horodatage de l'état « ouvert » posé par cette ouverture automatique.
-		$etat = $this->getCmd(null, 'etat');
-		cache::set('ezvizportail::autoopen::' . $this->getId(), is_object($etat) ? (string) $etat->getValueDate() : '');
+		cache::set('ezvizportail::autoopen::' . $this->getId(), time());
 		$this->checkAndUpdateCmd('derniere_action', 'Ouverture automatique (' . $who . ' à ' . round($d) . ' m) le ' . date('d/m/Y H:i:s'));
 		log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' à ' . round($d) . ' m, portail ouvert');
 		$this->approachNotify('Portail ouvert pour ' . $who . ' (' . round($d) . ' m) à ' . date('H:i'));
@@ -1179,13 +1379,14 @@ class ezvizportail extends eqLogic {
 			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' part, portail ouvert depuis plus de ' . ($window / 60) . ' min : pas de fermeture automatique');
 			return;
 		}
-		$autoOpen = (string) cache::byKey('ezvizportail::autoopen::' . $this->getId())->getValue('');
-		if ($autoOpen !== '' && $autoOpen === (string) $etat->getValueDate()) {
+		if ($this->isAutoOpening($openedAt)) {
 			log::add(__CLASS__, 'info', $this->getHumanName() . ' : approche : ' . $who . ' repart, portail ouvert par l\'arrivée automatique : pas de fermeture');
 			return;
 		}
 		try {
-			$this->closeGate();
+			if (!$this->closeGate('Départ automatique (' . $who . ')')) {
+				return;
+			}
 		} catch (Exception $e) {
 			$this->approachNotify('Fermeture automatique impossible : ' . $e->getMessage());
 			return;
@@ -1195,8 +1396,15 @@ class ezvizportail extends eqLogic {
 		$this->approachNotify('Portail refermé derrière ' . $who . ' à ' . date('H:i'));
 	}
 
-	private function approachNotify($message) {
-		foreach ($this->resolveCmds('auto_notif_cmd', 'action') as $cmd) {
+	private function approachNotify($message, $key = 'auto_notif_cmd') {
+		$cmds = $this->resolveCmds($key, 'action');
+		if (count($cmds) === 0 && $key !== 'auto_notif_cmd') {
+			$cmds = $this->resolveCmds('auto_notif_cmd', 'action');
+		}
+		if (count($cmds) === 0 && $key !== 'auto_notif_cmd') {
+			$cmds = $this->notificationCommands();
+		}
+		foreach ($cmds as $cmd) {
 			try {
 				$cmd->execCmd(array('title' => 'Portail', 'message' => $message));
 			} catch (Exception $e) {
@@ -1204,30 +1412,344 @@ class ezvizportail extends eqLogic {
 			}
 		}
 	}
+
+	/* ------------------------------------------------------------------ */
+	/* Origine des commandes                                               */
+	/* ------------------------------------------------------------------ */
+
+	public static function sourceFromOptions($options) {
+		if (is_array($options)) {
+			if (!empty($options['user_login'])) {
+				return 'Jeedom (' . $options['user_login'] . ')';
+			}
+			if (!empty($options['scenario_id'])) {
+				return 'Scénario ' . $options['scenario_id'];
+			}
+		}
+		return 'Jeedom';
+	}
+
+	public static function methodSource($method) {
+		$method = trim($method);
+		return $method === '' ? 'Interphone Ezviz' : $method;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Capteur d'ouverture                                                 */
+	/* ------------------------------------------------------------------ */
+
+	public function sensorCmd() {
+		if (trim((string) $this->getConfiguration('capteur_cmd', '')) === '') {
+			return null;
+		}
+		$cmds = $this->resolveCmds('capteur_cmd', 'info');
+		return $cmds[0] ?? null;
+	}
+
+	public function hasSensor() {
+		return trim((string) $this->getConfiguration('capteur_cmd', '')) !== '';
+	}
+
+	/** Valeur brute du capteur → 1 (ouvert) ou 0 (fermé). */
+	public static function sensorOpen($value, $openValue = 0) {
+		$text = strtolower(trim((string) $value));
+		$on = in_array($text, array('1', 'true', 'on', 'open', 'ouvert', 'opened'), true) || (is_numeric($text) && (float) $text != 0);
+		return ((int) $on) === ((int) $openValue ? 1 : 0) ? 1 : 0;
+	}
+
+	public static function onSensor($_option) {
+		$eqLogic = self::byId((int) ($_option['eqLogic_id'] ?? 0));
+		if (!is_object($eqLogic) || !$eqLogic->getIsEnable()) {
+			return;
+		}
+		$eqLogic->handleSensor((string) ($_option['value'] ?? ''));
+	}
+
+	public function handleSensor($value) {
+		$open = self::sensorOpen($value, (int) $this->getConfiguration('capteur_valeur_ouvert', 0));
+		$delay = (int) $this->getConfiguration('capteur_delai', 3);
+		if ($delay <= 0) {
+			$this->applySensorState($open);
+			return;
+		}
+		// Anti-rebond : l'état n'est retenu que s'il ne change plus pendant le délai.
+		$stamp = sprintf('%.4f', microtime(true));
+		cache::set('ezvizportail::sensor::' . $this->getId(), json_encode(array('stamp' => $stamp, 'open' => $open)));
+		exec(sprintf(
+			'nohup php %s %d %d %s > /dev/null 2>&1 &',
+			escapeshellarg(self::pluginDir() . '/resources/sensor_apply.php'),
+			$this->getId(),
+			$delay,
+			escapeshellarg($stamp)
+		));
+	}
+
+	/** Appelé par resources/sensor_apply.php après le délai anti-rebond. */
+	public function applyDeferredSensor($stamp) {
+		$pending = json_decode((string) cache::byKey('ezvizportail::sensor::' . $this->getId())->getValue(''), true);
+		if (!is_array($pending) || (string) $pending['stamp'] !== (string) $stamp) {
+			return false;
+		}
+		$this->applySensorState((int) $pending['open']);
+		return true;
+	}
+
+	public function applySensorState($open, $withJournal = true) {
+		$open = $open ? 1 : 0;
+		$etat = $this->getCmd(null, 'etat');
+		if (is_object($etat) && $this->gateState() === $open && (string) $etat->getValueDate() !== '') {
+			return;
+		}
+		$this->checkAndUpdateCmd('etat', $open);
+		if ($withJournal) {
+			$this->journal('etat', $open ? 'Portail ouvert (capteur)' : 'Portail fermé (capteur)');
+		}
+		if (!$open) {
+			$this->checkAndUpdateCmd('ouvert_depuis', 0);
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Présence                                                            */
+	/* ------------------------------------------------------------------ */
+
+	/** Vrai si des commandes de présence sont définies et qu'aucune n'indique quelqu'un. */
+	public function nobodyHome() {
+		if (trim((string) $this->getConfiguration('presence_cmds', '')) === '') {
+			return false;
+		}
+		$cmds = $this->resolveCmds('presence_cmds', 'info');
+		if (count($cmds) === 0) {
+			return false;
+		}
+		foreach ($cmds as $cmd) {
+			$text = strtolower(trim((string) $cmd->execCmd()));
+			if (in_array($text, array('1', 'true', 'on', 'present', 'présent', 'home'), true) || (is_numeric($text) && (float) $text != 0)) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Clips vidéo                                                         */
+	/* ------------------------------------------------------------------ */
+
+	public static function validClipName($file) {
+		return (bool) preg_match('/^\d+_\d{8}-\d{6}\.mp4$/', (string) $file);
+	}
+
+	public function clips() {
+		$files = glob(self::clipsDir() . '/' . $this->getId() . '_*.mp4') ?: array();
+		rsort($files);
+		$out = array();
+		foreach ($files as $path) {
+			$name = basename($path);
+			if (!self::validClipName($name)) {
+				continue;
+			}
+			$out[] = array('file' => $name, 'time' => filemtime($path), 'size' => filesize($path));
+		}
+		return $out;
+	}
+
+	/** Commande « Enregistrer un clip » : enregistrement immédiat par le démon. */
+	public function recordClip() {
+		$seconds = (int) $this->getConfiguration('clip_duree', 15) ?: 15;
+		$result = self::daemonCall(array('action' => 'clip', 'eqLogic_id' => (int) $this->getId(), 'seconds' => $seconds));
+		if ($result === null) {
+			throw new Exception(__('L\'enregistrement d\'un clip nécessite le démon : démarrez-le dans la page du plugin.', __FILE__));
+		}
+		if (($result['status'] ?? '') !== 'ok') {
+			throw new Exception($result['message'] ?? __('Erreur inconnue', __FILE__));
+		}
+		$this->journal('clip', 'Enregistrement d\'un clip demandé (' . $seconds . ' s)');
+	}
+
+	public function handleClip($file, $when, $duration) {
+		if (!self::validClipName($file) || strpos($file, $this->getId() . '_') !== 0 || !file_exists(self::clipsDir() . '/' . $file)) {
+			log::add(__CLASS__, 'warning', $this->getHumanName() . ' : clip inconnu (' . $file . ')');
+			return;
+		}
+		$this->checkAndUpdateCmd('dernier_clip', $this->mediaUrl('clip', false, array('file' => $file)));
+		$this->journal('clip', 'Clip vidéo de la sonnerie' . ($duration > 0 ? ' (' . $duration . ' s)' : ''), array('file' => $file));
+		log::add(__CLASS__, 'info', $this->getHumanName() . ' : clip vidéo enregistré (' . $file . ')');
+		// Rétention : on garde les N clips les plus récents.
+		$keep = max(1, (int) $this->getConfiguration('clip_garder', 20));
+		foreach (array_slice($this->clips(), $keep) as $old) {
+			@unlink(self::clipsDir() . '/' . $old['file']);
+		}
+		$mode = $this->getConfiguration('clip_notif', 'absence');
+		$ring = json_decode((string) cache::byKey('ezvizportail::lastring::' . $this->getId())->getValue(''), true);
+		$absent = is_array($ring) && !empty($ring['absent']);
+		if ($mode === 'toujours' || ($mode === 'absence' && $absent)) {
+			$message = 'Clip de la sonnerie de ' . date('H:i', $when) . ' disponible dans l\'historique du portail';
+			$this->approachNotify($message, $absent ? 'absence_notif_cmd' : 'notif_cmd');
+		}
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Journal                                                             */
+	/* ------------------------------------------------------------------ */
+
+	const JOURNAL_MAX = 300;
+
+	private function journalPath() {
+		return self::storeDir() . '/' . $this->getId() . '_journal.json';
+	}
+
+	public function journal($type, $label, array $extra = array()) {
+		$fp = @fopen($this->journalPath(), 'c+');
+		if ($fp === false) {
+			return;
+		}
+		flock($fp, LOCK_EX);
+		$items = json_decode((string) stream_get_contents($fp), true);
+		if (!is_array($items)) {
+			$items = array();
+		}
+		$items[] = array_merge(array('t' => time(), 'type' => $type, 'label' => $label), $extra);
+		if (count($items) > self::JOURNAL_MAX) {
+			$items = array_slice($items, -self::JOURNAL_MAX);
+		}
+		ftruncate($fp, 0);
+		rewind($fp);
+		fwrite($fp, json_encode($items, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES));
+		fflush($fp);
+		flock($fp, LOCK_UN);
+		fclose($fp);
+		$text = date('d/m H:i') . ' – ' . $label . (!empty($extra['source']) ? ' (' . $extra['source'] . ')' : '');
+		$this->checkAndUpdateCmd('journal', $text);
+	}
+
+	public function journalEntries($limit = 100) {
+		$items = json_decode((string) @file_get_contents($this->journalPath()), true);
+		if (!is_array($items)) {
+			return array();
+		}
+		return array_slice(array_reverse($items), 0, max(1, (int) $limit));
+	}
+
+	/* ------------------------------------------------------------------ */
+	/* Surveillance (tâche Jeedom chaque minute)                           */
+	/* ------------------------------------------------------------------ */
+
+	public static function cron() {
+		foreach (eqLogic::byType(__CLASS__, true) as $eqLogic) {
+			try {
+				$eqLogic->watch();
+			} catch (Throwable $e) {
+				log::add(__CLASS__, 'error', $eqLogic->getHumanName() . ' : surveillance : ' . $e->getMessage());
+			}
+		}
+	}
+
+	public function watch($now = null) {
+		$now = $now ?? time();
+		$etat = $this->getCmd(null, 'etat');
+		if (!is_object($etat) || $this->gateState() !== 1) {
+			cache::set('ezvizportail::alert::' . $this->getId(), '');
+			return;
+		}
+		$openedAt = strtotime((string) $etat->getValueDate());
+		if ($openedAt === false) {
+			return;
+		}
+		$minutes = (int) floor(max(0, $now - $openedAt) / 60);
+		$this->checkAndUpdateCmd('ouvert_depuis', $minutes);
+
+		// Refermeture après une ouverture automatique (capteur obligatoire).
+		$reclose = (int) $this->getConfiguration('auto_refermer', 0);
+		if ($reclose > 0 && $this->hasSensor() && $this->isAutoOpening($openedAt) && $now - $openedAt >= $reclose * 60) {
+			$key = 'ezvizportail::reclose::' . $this->getId();
+			if ((string) cache::byKey($key)->getValue('') !== (string) $openedAt) {
+				cache::set($key, (string) $openedAt);
+				try {
+					if ($this->closeGate('Refermeture automatique')) {
+						$this->approachNotify('Portail refermé automatiquement ' . $reclose . ' min après l\'arrivée');
+					}
+				} catch (Exception $e) {
+					$this->approachNotify('Refermeture automatique impossible : ' . $e->getMessage());
+				}
+				return;
+			}
+		}
+
+		// Alerte « portail resté ouvert ».
+		$alert = (int) $this->getConfiguration('alerte_ouvert', 0);
+		if ($alert <= 0 || $now - $openedAt < $alert * 60) {
+			return;
+		}
+		$key = 'ezvizportail::alert::' . $this->getId();
+		$state = json_decode((string) cache::byKey($key)->getValue(''), true);
+		$repeat = (int) $this->getConfiguration('alerte_repeter', 0);
+		$send = !is_array($state) || (int) $state['opened'] !== $openedAt
+			|| ($repeat > 0 && $now - (int) $state['last'] >= $repeat * 60);
+		if (!$send) {
+			return;
+		}
+		cache::set($key, json_encode(array('opened' => $openedAt, 'last' => $now)));
+		$label = 'Le portail est ouvert depuis ' . self::durationText($now - $openedAt);
+		$this->journal('alerte', $label);
+		$this->approachNotify($label, 'alerte_notif_cmd');
+	}
+
+	public static function durationText($seconds) {
+		$minutes = (int) floor($seconds / 60);
+		if ($minutes < 60) {
+			return $minutes . ' min';
+		}
+		return floor($minutes / 60) . ' h ' . str_pad((string) ($minutes % 60), 2, '0', STR_PAD_LEFT);
+	}
+
+	/** Données de la page « Historique » (journal + clips). */
+	public function history($limit = 100) {
+		$clips = array();
+		foreach (array_slice($this->clips(), 0, 30) as $clip) {
+			$clip['url'] = $this->mediaUrl('clip', false, array('file' => $clip['file']));
+			$clip['date'] = date('d/m/Y H:i:s', $clip['time']);
+			$clips[] = $clip;
+		}
+		$journal = array();
+		foreach ($this->journalEntries($limit) as $entry) {
+			$entry['date'] = date('d/m/Y H:i:s', (int) $entry['t']);
+			$journal[] = $entry;
+		}
+		return array('journal' => $journal, 'clips' => $clips);
+	}
 }
 
 class ezvizportailCmd extends cmd {
 	public function execute($_options = array()) {
 		$eqLogic = $this->getEqLogic();
+		$source = ezvizportail::sourceFromOptions($_options);
 		switch ($this->getLogicalId()) {
 			case 'ouvrir':
-				$eqLogic->openRelay($eqLogic->getConfiguration('relais_portail', 'gate'));
+				$eqLogic->openRelay($eqLogic->getConfiguration('relais_portail', 'gate'), $source);
 				break;
 			case 'ouvrir_2':
 				$other = $eqLogic->getConfiguration('relais_portail', 'gate') === 'gate' ? 'door' : 'gate';
-				$eqLogic->openRelay($other);
+				$eqLogic->openRelay($other, $source);
 				break;
 			case 'fermer':
-				$eqLogic->closeGate();
+				$eqLogic->closeGate($source);
+				break;
+			case 'impulsion':
+				$eqLogic->rawPulse($source);
+				break;
+			case 'clip_enregistrer':
+				$eqLogic->recordClip();
 				break;
 			case 'photo_capture':
 				$eqLogic->takePhoto();
 				break;
 			case 'auto_on':
 				$eqLogic->checkAndUpdateCmd('auto_actif', 1);
+				$eqLogic->journal('auto', 'Approche automatique activée', array('source' => $source));
 				break;
 			case 'auto_off':
 				$eqLogic->checkAndUpdateCmd('auto_actif', 0);
+				$eqLogic->journal('auto', 'Approche automatique en pause', array('source' => $source));
 				break;
 		}
 	}
