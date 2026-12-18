@@ -1,0 +1,9 @@
+# Environnement Python créé par l'installation des dépendances
+resources/venv/
+resources/.uv/
+resources/.python/
+__pycache__/
+*.pyc
+# Données locales
+data/
+*.log
