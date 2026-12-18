@@ -1,5 +1,16 @@
 # Changelog Ezviz Portail
 
+## 1.3.0
+* **Capteur d'ouverture** : l'état du portail suit un capteur (contact Zigbee, Z-Wave…), avec anti-rebond réglable. En mode pas à pas, *Ouvrir* et *Fermer* ne font plus rien si le portail est déjà dans l'état demandé ; nouvelle commande *Impulsion* pour forcer.
+* **Portail resté ouvert** : alerte après X minutes, répétable ; nouvelle info *Ouvert depuis*.
+* **Refermeture après une arrivée** automatique, X minutes après l'ouverture (capteur obligatoire).
+* **Conditions de l'ouverture automatique** : plage horaire et condition Jeedom ; notification quand une ouverture est refusée.
+* **Clips vidéo** : enregistrement MP4 à chaque sonnerie (durée réglable), rétention, commande *Enregistrer un clip*, info *Dernier clip*, lecture avec avance rapide.
+* **Mode absence** : commandes de présence, notification et message dédiés quand on sonne en votre absence, avis quand le clip est prêt.
+* **Journal** des ouvertures, fermetures, sonneries, clips et alertes avec leur origine (utilisateur, scénario, approche, badge, moniteur, appli Ezviz) ; info *Journal*.
+* **Page Historique** pour le téléphone (dernière photo, clips, journal), utilisable dans un widget Web View de Jeedom Connect.
+* Documentation complète.
+
 ## 1.2.0
 * Ouverture automatique à l'approche : le portail s'ouvre quand une personne revient à moins de 50 m (réglable) et se referme derrière elle quand elle repart, à partir de la position de son téléphone (Jeedom Connect…).
 * Garde-fous : armement à 150 m, confirmation du départ, fermeture seulement si le portail vient d'être ouvert, option « seulement en véhicule », pause par commandes *Approche auto ON / OFF*, notification à chaque action.
