@@ -12,6 +12,7 @@
  *   type=snapshot  image JPEG (img=last|ring|motion|capture, fresh=1 pour une nouvelle photo)
  *   type=live      flux vidéo MPEG-TS (Jeedom Connect, VLC, go2rtc)
  *   type=mjpeg     flux MJPEG (navigateur, dashboard Jeedom)
+ *   type=clip      clip vidéo MP4 enregistré à la sonnerie (file=...), lecture partielle (Range) gérée
  * Accès : session Jeedom ouverte, ou clé API du plugin (apikey=...).
  */
 
@@ -77,6 +78,54 @@ if ($type === 'snapshot') {
 		$file = ezvizportail::dataDir() . '/' . $eqLogic->getId() . '_last.jpg';
 	}
 	ezvizportail_send_file($file);
+	die();
+}
+
+if ($type === 'clip') {
+	$file = basename((string) init('file'));
+	$path = ezvizportail::clipsDir() . '/' . $file;
+	if (!ezvizportail::validClipName($file) || strpos($file, $eqLogic->getId() . '_') !== 0 || !is_file($path)) {
+		http_response_code(404);
+		echo 'Clip introuvable';
+		die();
+	}
+	$size = filesize($path);
+	$start = 0;
+	$end = $size - 1;
+	header('Content-Type: video/mp4');
+	header('Accept-Ranges: bytes');
+	header('Cache-Control: private, max-age=3600');
+	header('Content-Disposition: inline; filename="' . $file . '"');
+	if (isset($_SERVER['HTTP_RANGE']) && preg_match('/bytes=(\d*)-(\d*)/', $_SERVER['HTTP_RANGE'], $m)) {
+		if ($m[1] === '' && $m[2] !== '') {
+			$start = max(0, $size - (int) $m[2]);
+		} else {
+			$start = (int) $m[1];
+			if ($m[2] !== '') {
+				$end = min($end, (int) $m[2]);
+			}
+		}
+		if ($start > $end || $start >= $size) {
+			http_response_code(416);
+			header('Content-Range: bytes */' . $size);
+			die();
+		}
+		http_response_code(206);
+		header('Content-Range: bytes ' . $start . '-' . $end . '/' . $size);
+	}
+	header('Content-Length: ' . ($end - $start + 1));
+	$fp = fopen($path, 'rb');
+	fseek($fp, $start);
+	$left = $end - $start + 1;
+	while ($left > 0 && !feof($fp) && !connection_aborted()) {
+		$chunk = fread($fp, min(65536, $left));
+		if ($chunk === false) {
+			break;
+		}
+		echo $chunk;
+		$left -= strlen($chunk);
+	}
+	fclose($fp);
 	die();
 }
 
