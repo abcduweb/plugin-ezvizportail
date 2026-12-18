@@ -58,10 +58,10 @@ $('#bt_ezvizDetect').off('click').on('click', function () {
 })
 
 
-/* Commande de notification */
-$('#bt_ezvizNotifCmd').off('click').on('click', function () {
-  jeedom.cmd.getSelectModal({cmd: {type: 'action', subType: 'message'}}, function (result) {
-    const input = $('.eqLogicAttr[data-l1key=configuration][data-l2key=notif_cmd]')
+/* Sélecteurs de commandes : la commande choisie s'ajoute à la liste (séparateur &&) */
+function ezvizAppendCmd(key, filter) {
+  jeedom.cmd.getSelectModal({cmd: filter}, function (result) {
+    const input = $('.eqLogicAttr[data-l1key=configuration][data-l2key=' + key + ']')
     const current = (input.value() || '').trim()
     if (current === '' || current.indexOf(result.human) !== -1) {
       input.value(current === '' ? result.human : current)
@@ -69,7 +69,55 @@ $('#bt_ezvizNotifCmd').off('click').on('click', function () {
       input.value(current + ' && ' + result.human)
     }
   })
+}
+
+/* Commande de notification */
+$('#bt_ezvizNotifCmd').off('click').on('click', function () {
+  ezvizAppendCmd('notif_cmd', {type: 'action', subType: 'message'})
 })
+
+/* Approche automatique */
+$('#bt_ezvizAutoCmd').off('click').on('click', function () {
+  ezvizAppendCmd('auto_cmds', {type: 'info'})
+})
+$('#bt_ezvizAutoNotif').off('click').on('click', function () {
+  ezvizAppendCmd('auto_notif_cmd', {type: 'action', subType: 'message'})
+})
+$('#bt_ezvizAutoHere').off('click').on('click', function () {
+  const ref = $('.eqLogicAttr[data-l1key=configuration][data-l2key=auto_cmds]').value()
+  if (!ref) {
+    $('#div_alert').showAlert({message: '{{Choisissez d\'abord une commande de position}}', level: 'warning'})
+    return
+  }
+  ezvizAjax({action: 'approachPosition', cmd: ref}, function (pos) {
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=auto_lat]').value(pos.lat)
+    $('.eqLogicAttr[data-l1key=configuration][data-l2key=auto_lng]').value(pos.lng)
+    $('#div_alert').showAlert({message: '{{Position reprise}} (' + (pos.date || '') + '). {{Pensez à enregistrer.}}', level: 'success'})
+  })
+})
+
+function ezvizShowApproach(id) {
+  const box = $('#ezvizApproach')
+  ezvizAjax({action: 'approachStatus', id: id}, function (rows) {
+    box.empty()
+    if (!rows.length) {
+      box.append($('<i>').text('{{Aucune commande de position suivie.}}'))
+      return
+    }
+    rows.forEach(function (row) {
+      let txt = row.cmd + ' : '
+      if (row.distance === null) {
+        txt += '{{pas encore de position reçue}}'
+      } else {
+        txt += row.distance + ' m'
+        txt += row.inside ? ' – {{dans la zone}}' : ''
+        txt += row.armed ? ' – {{ouverture au retour armée}}' : ''
+        txt += ' ({{relevé du}} ' + row.time + ')'
+      }
+      box.append($('<div>').text(txt))
+    })
+  })
+}
 
 /* Photo / vidéo */
 function ezvizAjax(data, success) {
@@ -117,6 +165,7 @@ $('#bt_ezvizLive').off('click').on('click', function () {
   if (!id) { return }
   if ($(this).data('live') == 1) {
     ezvizShowSnapshot('last')
+  ezvizShowApproach(_eqLogic.id)
     return
   }
   $(this).data('live', 1).html('<i class="fas fa-stop"></i> {{Arrêter la vidéo}}')
@@ -127,6 +176,7 @@ function printEqLogic(_eqLogic) {
   $('#ezvizUrls tbody').empty()
   if (!_eqLogic || !_eqLogic.id) { return }
   ezvizShowSnapshot('last')
+  ezvizShowApproach(_eqLogic.id)
   ezvizAjax({action: 'mediaUrls', id: _eqLogic.id}, function (urls) {
     var body = $('#ezvizUrls tbody')
     urls.forEach(function (row) {
