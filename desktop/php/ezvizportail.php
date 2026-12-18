@@ -139,7 +139,7 @@ $eqLogics = eqLogic::byType($plugin->getId());
 								</div>
 								<div class="form-group">
 									<label class="col-sm-4 control-label">{{Durée de l'état « ouvert » (secondes)}}
-										<sup><i class="fas fa-question-circle tooltips" title="{{L'interphone envoie une simple impulsion : l'état repasse à fermé après ce délai.}}"></i></sup>
+										<sup><i class="fas fa-question-circle tooltips" title="{{L'interphone envoie une simple impulsion : l'état repasse à fermé après ce délai (mode Virtuel, sans capteur).}}"></i></sup>
 									</label>
 									<div class="col-sm-2">
 										<input type="number" min="1" max="120" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="duree_etat" placeholder="5">
@@ -155,6 +155,41 @@ $eqLogics = eqLogic::byType($plugin->getId());
 											<option value="impulsion">{{Impulsion (moteur en mode pas à pas)}}</option>
 											<option value="verrouillage">{{Envoyer la commande de verrouillage (expérimental)}}</option>
 										</select>
+									</div>
+								</div>
+
+
+								<legend><i class="fas fa-magnet"></i> {{Capteur d'ouverture (optionnel)}}</legend>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Commande du capteur}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commande info binaire d'un capteur posé sur le portail (contact Zigbee, Z-Wave…). L'état du portail suit alors ce capteur au lieu d'être estimé, et « Ouvrir » / « Fermer » ne font rien si le portail est déjà dans l'état demandé.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="capteur_cmd" placeholder="{{Aucun : position estimée}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default ezvizCmdPicker" data-key="capteur_cmd"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Le capteur vaut 1 quand le portail est}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Un contact magnétique vaut en général 1 quand l'aimant est en face, donc portail fermé.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<select class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="capteur_valeur_ouvert">
+											<option value="0">{{fermé (contact)}}</option>
+											<option value="1">{{ouvert}}</option>
+										</select>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Anti-rebond}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Un changement n'est retenu que s'il dure ce temps (0 à 30 s). Utile sur un portail coulissant où l'aimant passe devant le capteur.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<div class="input-group"><input type="number" min="0" max="30" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="capteur_delai" placeholder="3"><span class="input-group-addon">s</span></div>
 									</div>
 								</div>
 
@@ -201,6 +236,99 @@ $eqLogics = eqLogic::byType($plugin->getId());
 									<div class="col-sm-6">
 										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="notif_photo" checked>{{Joindre la photo}}</label>
 										<label class="checkbox-inline"><input type="checkbox" class="eqLogicAttr" data-l1key="configuration" data-l2key="notif_motion">{{Notifier aussi les détections de personne}}</label>
+									</div>
+								</div>
+
+								<legend><i class="fas fa-user-slash"></i> {{Absence}}</legend>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Commande(s) de présence}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commandes info valant 1 quand quelqu'un est à la maison (zone de géolocalisation Jeedom Connect, présence…). Si aucune ne vaut 1 quand on sonne, le mode absence s'applique. Plusieurs : séparez par &&.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="presence_cmds" placeholder="{{Aucune : mode absence désactivé}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default ezvizCmdPicker" data-key="presence_cmds"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Notification en cas d'absence}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Commande(s) message prévenue(s) quand on sonne en votre absence. Vide : les commandes de notification d'appel reçoivent le message d'absence.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="absence_notif_cmd" placeholder="{{Mêmes commandes que l'appel}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default ezvizCmdPicker" data-key="absence_notif_cmd"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Message d'absence}}</label>
+									<div class="col-sm-6">
+										<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="absence_message" placeholder="On sonne au portail et personne n'est à la maison (#heure#)">
+									</div>
+								</div>
+
+								<legend><i class="fas fa-film"></i> {{Clips vidéo}}</legend>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Durée du clip à chaque sonnerie}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Le démon enregistre la vidéo de la platine dès qu'on sonne (0 = désactivé, 60 s maximum). Les clips sont gardés dans le dossier data du plugin.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<div class="input-group"><input type="number" min="0" max="60" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="clip_duree" placeholder="15"><span class="input-group-addon">s</span></div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Nombre de clips conservés}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Les plus anciens sont supprimés au-delà.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<input type="number" min="1" max="500" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="clip_garder" placeholder="20">
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Prévenir quand le clip est prêt}}</label>
+									<div class="col-sm-3">
+										<select class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="clip_notif">
+											<option value="absence">{{Seulement en cas d'absence}}</option>
+											<option value="toujours">{{Toujours}}</option>
+											<option value="jamais">{{Jamais}}</option>
+										</select>
+									</div>
+								</div>
+
+								<legend><i class="fas fa-stopwatch"></i> {{Portail resté ouvert}}</legend>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Alerter après}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Notification si le portail est ouvert depuis ce temps (0 = jamais).}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<div class="input-group"><input type="number" min="0" max="1440" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="alerte_ouvert" placeholder="0"><span class="input-group-addon">min</span></div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Répéter toutes les}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{0 = une seule alerte par ouverture.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<div class="input-group"><input type="number" min="0" max="1440" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="alerte_repeter" placeholder="0"><span class="input-group-addon">min</span></div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Notification d'alerte}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Vide : commandes de notification de l'approche automatique, sinon celles de l'appel.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="alerte_notif_cmd" placeholder="{{Par défaut}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default ezvizCmdPicker" data-key="alerte_notif_cmd"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
 									</div>
 								</div>
 
@@ -277,6 +405,35 @@ $eqLogics = eqLogic::byType($plugin->getId());
 									</div>
 								</div>
 								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Plage horaire}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Ouverture automatique seulement dans cette plage, par exemple 06:30-22:30 (une plage de nuit comme 22:00-06:00 est acceptée). Vide : à toute heure.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_plage" placeholder="{{Toujours}}">
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Condition}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Expression Jeedom qui doit être vraie pour ouvrir automatiquement, par exemple #[Maison][Alarme][Statut]# == 0. Vide : aucune condition.}}"></i></sup>
+									</label>
+									<div class="col-sm-6">
+										<div class="input-group">
+											<input type="text" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_condition" placeholder="{{Aucune}}">
+											<span class="input-group-btn">
+												<a class="btn btn-default" id="bt_ezvizCondCmd" title="{{Insérer une commande}}"><i class="fas fa-list-alt"></i></a>
+											</span>
+										</div>
+									</div>
+								</div>
+								<div class="form-group">
+									<label class="col-sm-4 control-label">{{Refermer après une arrivée}}
+										<sup><i class="fas fa-question-circle tooltips" title="{{Referme le portail ce temps après une ouverture automatique à l'arrivée (0 = jamais). Nécessite le capteur d'ouverture, pour ne jamais envoyer d'impulsion sur un portail déjà fermé.}}"></i></sup>
+									</label>
+									<div class="col-sm-3">
+										<div class="input-group"><input type="number" min="0" max="120" class="eqLogicAttr form-control" data-l1key="configuration" data-l2key="auto_refermer" placeholder="0"><span class="input-group-addon">min</span></div>
+									</div>
+								</div>
+								<div class="form-group">
 									<label class="col-sm-4 control-label">{{Notification}}
 										<sup><i class="fas fa-question-circle tooltips" title="{{Commande(s) message prévenue(s) à chaque ouverture ou fermeture automatique. Plusieurs : séparez par &&.}}"></i></sup>
 									</label>
@@ -307,6 +464,20 @@ $eqLogics = eqLogic::byType($plugin->getId());
 										<div class="alert alert-info">
 											{{Le compte Ezviz se configure une fois pour toutes dans la page de configuration du plugin (bouton « Configuration »). Les commandes « Ouvrir » et « Ouvrir 2e relais » s'utilisent dans les scénarios, le design ou l'application mobile.}}
 										</div>
+									</div>
+								</div>
+
+
+								<legend><i class="fas fa-history"></i> {{Historique}}</legend>
+								<div class="form-group">
+									<div class="col-sm-12">
+										<a class="btn btn-sm btn-default" id="bt_ezvizHistory" target="_blank"><i class="fas fa-external-link-alt"></i> {{Ouvrir la page Historique}}</a>
+										<a class="btn btn-sm btn-default" id="bt_ezvizClip"><i class="fas fa-film"></i> {{Enregistrer un clip}}</a>
+										<div id="ezvizClips" style="margin-top:8px;"></div>
+										<table class="table table-condensed" id="ezvizJournal" style="margin-top:8px;">
+											<thead><tr><th style="width:120px;">{{Date}}</th><th>{{Événement}}</th><th>{{Origine}}</th></tr></thead>
+											<tbody></tbody>
+										</table>
 									</div>
 								</div>
 
